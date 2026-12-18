@@ -21,7 +21,7 @@ photutils>=2.0.0
 astroalign>=2.5.0
 astroscrappy>=1.2.0
 astroquery>=0.4.7
-filterpy>=1.4.5
+filterpy>=2.0.0
 
 # Image Processing & ML Models
 numpy>=2.1.0

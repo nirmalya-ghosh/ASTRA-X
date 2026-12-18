@@ -16,7 +16,7 @@ pydantic>=2.10.0
 pydantic-settings>=2.6.0
 
 # Astronomy Engine (installed separately in Dockerfile)
-astropy>=7.0.0
+astropy>=8.0.3
 photutils>=2.0.0
 astroalign>=2.5.0
 astroscrappy>=1.2.0

@@ -12,7 +12,7 @@ aiosqlite>=0.20.0
 psycopg[binary]>=3.2.0
 
 # Settings & Validation
-pydantic>=2.10.0
+pydantic>=2.14.4
 pydantic-settings>=2.6.0
 
 # Astronomy Engine (installed separately in Dockerfile)

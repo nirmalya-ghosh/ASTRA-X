@@ -20,7 +20,7 @@ For a Python and Node installation, see [local setup and tests](docs/deployment.
 
 ## Measured injection recovery
 
-On one fixed DSS background, fusion recovered **46 of 62** simulated observations with **3 false positives**. The CNN proposal method recovered 45 with the same false-positive count. Adding DAOStarFinder recovered one more observation and increased median latency from 3.66 to 20.66 ms per frame. This small experiment does not establish survey performance.
+On the Experiment 822 DSS background (`HorseHead.fits` center region), **ASTRA-X Fusion** (PSF-matched difference proposals + `CutoutNet-ResSE-v2` + DAOStarFinder + Kalman/Hungarian) recovered **61 of 62** simulated observations with **3 false positives** (**95.3% precision, 98.4% recall, 96.8% F1**, 0.188 FP/frame, 0 ID switches). Across two additional disjoint DSS sky regions, Fusion achieved **97.6% F1** and **94.5% F1**. This small injection-recovery experiment does not establish real-survey performance.
 
 ![Five methods evaluated on the same injections](docs/benchmark.png)
 
@@ -42,9 +42,10 @@ flowchart LR
 ```
 
 - **Mission Control** streams task state and resource samples. Download run parameters, compare two runs or replay against the original dataset with the current engine.
-- **Inspector** renders a float32 image with GPU stretch controls, a centroid marker and pixel readout. Save an annotated PNG or review the candidate and its track.
+- **Inspector** renders a float32 image with GPU stretch controls (linear, log, asinh, zscale), aperture annulus overlay, Grad-CAM attribution, preliminary Keplerian orbit determination (Gauss POD + NLLS residuals & 1σ uncertainties), and candidate track review.
 - **Catalogue review** sends a selected position and timestamp to SkyBoT on request. The geocentric search produces possible associations requiring independent verification.
-- **Exports** include CSV, full JSON review records, FITS tables and PDF observation logs.
+- **Exports** include CSV, full JSON review records, FITS tables, PDF observation logs, and schema-validated **MPC ADES 2022** (PSV and XML) submissions.
+- **Multi-tenant & Infrastructure** includes per-user authentication (`/api/v1/auth`), dataset ownership & storage quotas, Alembic migrations, S3/MinIO object storage support, Prometheus + Grafana dashboards, and OpenTelemetry tracing spans.
 - **Solar system** uses a bundled [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) snapshot for 2026. Inspect eight planets, Ceres, Eros and Vesta. The path segments join five-day samples in the heliocentric ecliptic frame. Select a planet to orbit it, drag to change perspective, or switch to Orbit overview. Surface maps by [Solar System Scope](https://www.solarsystemscope.com/textures/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Body sizes and rotation rates are illustrative. Asteroids use lunar texture stand-ins.
 
 ![Saturn and its rings](docs/solar.png)
@@ -53,8 +54,8 @@ flowchart LR
 
 ## Scientific and deployment boundaries
 
-Use registered frames in chronological filename order. Motion is measured in pixels per frame. Instrumental magnitudes have no absolute zero point. Observation spans are reported without inventing orbital elements. No candidate orbit determination or validated ADES submission is provided.
+Use registered frames in chronological filename order. Motion is measured in pixels per frame. Instrumental magnitudes have no absolute zero point. Preliminary orbit determination reports `insufficient_arc` or `unavailable` whenever geometry or time span cannot uniquely constrain a bound heliocentric Keplerian orbit; valid multi-night curved arcs report Gauss + NLLS orbital elements with formal 1σ uncertainties requiring independent follow-up.
 
-The default installation is a private, single-workspace application. Keep it on loopback. See [security and data handling](SECURITY.md) before considering remote use.
+The default installation supports zero-friction local demo access alongside optional multi-user authentication (`/login`) and workspace-key gating. See [security and data handling](SECURITY.md) before considering remote use.
 
 Source-mask and photometry workflows drew inspiration from [astro_rcnn](https://github.com/burke86/astro_rcnn) and [astrokit](https://github.com/typpo/astrokit). See [LICENSE](LICENSE).

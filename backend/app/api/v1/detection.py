@@ -3,17 +3,19 @@ AstraX AI — Detection API Router
 Handles source detection and motion analysis pipeline.
 """
 
-import numpy as np
 import logging
+import time
 from datetime import datetime
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+
+import numpy as np
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db.models import get_session, Dataset, Frame, Candidate, ProcessingTask
+from app.db.models import Candidate, Dataset, Frame, ProcessingTask, get_session
 from app.models.schemas import DetectionRequest, TaskStatusResponse
 from app.services.file_types import (
     DATA_EXTS,
@@ -22,6 +24,12 @@ from app.services.file_types import (
     normalized_extension,
 )
 from app.services.task_scheduler import schedule_coroutine
+from app.services.telemetry import (
+    CANDIDATES_DETECTED,
+    DETECTION_DURATION_SECONDS,
+    DETECTION_RUNS,
+    trace_span,
+)
 
 logger = logging.getLogger("astrax.detection")
 router = APIRouter()
@@ -288,9 +296,25 @@ async def _run_detection_pipeline(
 
             from app.services.provenance import fingerprint
 
+            pipeline_start = time.perf_counter()
+            stages: list[dict] = []
+            t_load_start = time.perf_counter()
             dataset_digest = await asyncio.to_thread(fingerprint, frames)
             total_frames = len(frames)
             all_candidates = []
+            raw_detections_count = 0
+            filtered_detections_count = 0
+            detect_duration_ms = 0.0
+            filter_duration_ms = 0.0
+            stages.append(
+                {
+                    "stage": "frame_loading_and_fingerprint",
+                    "status": "completed",
+                    "duration_ms": round((time.perf_counter() - t_load_start) * 1000.0, 2),
+                    "input_count": total_frames,
+                    "output_count": total_frames,
+                }
+            )
 
             frame_types = {
                 "fits": 0,
@@ -345,9 +369,12 @@ async def _run_detection_pipeline(
                         try:
                             from astrax_engine.analysis.evidence import measure
 
+                            t_det = time.perf_counter()
                             image_data, sources = await asyncio.to_thread(
                                 measure, frame, fwhm, threshold_sigma
                             )
+                            detect_duration_ms += (time.perf_counter() - t_det) * 1000.0
+                            raw_detections_count += len(sources)
                             models_used.add("DAOStarFinder")
                             if enable_filter and sources:
                                 try:
@@ -359,6 +386,7 @@ async def _run_detection_pipeline(
                                         rank_candidates,
                                     )
 
+                                    t_flt = time.perf_counter()
                                     sources = remove_duplicates(
                                         sources, distance_threshold=max(2.0, fwhm)
                                     )
@@ -375,11 +403,13 @@ async def _run_detection_pipeline(
                                     for src in sources:
                                         src["total_frames"] = total_frames
                                     sources = rank_candidates(sources)
+                                    filter_duration_ms += (time.perf_counter() - t_flt) * 1000.0
                                     models_used.update(
                                         {"FalsePositiveFilter", "CandidateRanker"}
                                     )
                                 except Exception as e:
                                     raise RuntimeError("FITS filtering failed") from e
+                            filtered_detections_count += len(sources)
                             task.message = f"DAOStarFinder detected {len(sources)} sources in {frame.filename}"
                             await session.commit()
                         except Exception as e:
@@ -491,6 +521,26 @@ async def _run_detection_pipeline(
 
             import os
 
+            if frame_types["fits"] > 0:
+                stages.append(
+                    {
+                        "stage": "source_detection",
+                        "status": "completed",
+                        "duration_ms": round(detect_duration_ms, 2),
+                        "input_count": frame_types["fits"],
+                        "output_count": raw_detections_count,
+                    }
+                )
+                stages.append(
+                    {
+                        "stage": "false_positive_filtering",
+                        "status": "completed" if enable_filter else "skipped",
+                        "duration_ms": round(filter_duration_ms, 2),
+                        "input_count": raw_detections_count,
+                        "output_count": filtered_detections_count,
+                    }
+                )
+
             fits_frames = [
                 f for f in frames if normalized_extension(f.file_path) in FITS_EXTS
             ]
@@ -499,24 +549,57 @@ async def _run_detection_pipeline(
                 task.message = "Linking registered FITS detections"
                 task.progress = 0.85
                 await session.commit()
-                all_candidates = await asyncio.to_thread(
-                    select_tracks,
-                    fits_frames,
-                    all_candidates,
-                    min_persistence,
-                    motion_threshold,
-                )
+                pre_track_count = len(all_candidates)
+                t_trk = time.perf_counter()
+                with trace_span("astrax.tracking", {"dataset_id": dataset_id, "task_id": task_id}):
+                    all_candidates = await asyncio.to_thread(
+                        select_tracks,
+                        fits_frames,
+                        all_candidates,
+                        min_persistence,
+                        motion_threshold,
+                    )
                 models_used.add("Kalman / Hungarian")
+                stages.append(
+                    {
+                        "stage": "motion_tracking",
+                        "status": "completed",
+                        "duration_ms": round((time.perf_counter() - t_trk) * 1000.0, 2),
+                        "input_count": pre_track_count,
+                        "output_count": len(all_candidates),
+                    }
+                )
                 if len(fits_frames) >= 3 and all_candidates:
                     from astrax_engine.analysis.evidence import classify
 
+                    t_ml = time.perf_counter()
                     bundle = (
                         Path(__file__).resolve().parents[3] / "models" / "synthetic-v1"
                     )
-                    model_hash = await asyncio.to_thread(
-                        classify, fits_frames, all_candidates, bundle
-                    )
+                    with trace_span("astrax.ml_classify", {"candidates": len(all_candidates)}):
+                        model_hash = await asyncio.to_thread(
+                            classify, fits_frames, all_candidates, bundle
+                        )
                     models_used.add("CutoutNet synthetic-v1 (experimental)")
+                    stages.append(
+                        {
+                            "stage": "ml_cutout_classification",
+                            "status": "completed",
+                            "duration_ms": round((time.perf_counter() - t_ml) * 1000.0, 2),
+                            "input_count": len(all_candidates),
+                            "output_count": len(all_candidates),
+                        }
+                    )
+            else:
+                stages.append(
+                    {
+                        "stage": "motion_tracking",
+                        "status": "skipped",
+                        "duration_ms": 0.0,
+                        "input_count": len(all_candidates),
+                        "output_count": len(all_candidates),
+                    }
+                )
 
             manifest = dict(
                 run_id=task_id,
@@ -535,10 +618,45 @@ async def _run_detection_pipeline(
                 ),
             )
             for c in all_candidates:
-                c.metadata_json = {**c.metadata_json, "run_id": task_id}
+                meta = dict(c.metadata_json or {})
+                snr_comp = min(1.0, max(0.0, float(c.snr or 0.0) / 25.0))
+                persist_comp = min(1.0, max(0.0, float(c.persistence_score or 0.0)))
+                rms_px = meta.get("linear_rms_px")
+                motion_comp = (
+                    max(0.0, min(1.0, 1.0 - float(rms_px) / 5.0))
+                    if rms_px is not None
+                    else 0.5
+                )
+                ml_scores = meta.get("synthetic_model_scores") or {}
+                ml_moving = float(ml_scores.get("moving", 0.0)) if ml_scores else None
+                breakdown = meta.get("score_breakdown") or {}
+                breakdown.update(
+                    {
+                        "snr_score": round(snr_comp, 4),
+                        "frame_persistence": round(persist_comp, 4),
+                        "motion_consistency": round(motion_comp, 4),
+                        "artifact_rejection": 1.0 if enable_filter else 0.5,
+                        "ml_moving_score": round(ml_moving, 4) if ml_moving is not None else None,
+                    }
+                )
+                c.metadata_json = {**meta, "run_id": task_id, "score_breakdown": breakdown}
             if await asyncio.to_thread(fingerprint, frames) != dataset_digest:
                 raise ValueError("Dataset changed during detection")
             session.add_all(all_candidates)
+            total_elapsed = time.perf_counter() - pipeline_start
+            stages.append(
+                {
+                    "stage": "provenance_and_persistence",
+                    "status": "completed",
+                    "duration_ms": round(total_elapsed * 1000.0, 2),
+                    "input_count": len(all_candidates),
+                    "output_count": len(all_candidates),
+                }
+            )
+            DETECTION_RUNS.labels("completed").inc()
+            DETECTION_DURATION_SECONDS.observe(total_elapsed)
+            if all_candidates:
+                CANDIDATES_DETECTED.inc(len(all_candidates))
             # Complete
             task.status = "completed"
             task.progress = 1.0
@@ -547,6 +665,8 @@ async def _run_detection_pipeline(
             task.result_json = {
                 "total_candidates": len(all_candidates),
                 "manifest": manifest,
+                "stages": stages,
+                "duration_ms": round(total_elapsed * 1000.0, 2),
                 "frames_processed": total_frames,
                 "dataset_type": "mixed"
                 if sum(1 for count in frame_types.values() if count) > 1
@@ -564,6 +684,7 @@ async def _run_detection_pipeline(
             )
 
     except Exception as e:
+        DETECTION_RUNS.labels("failed").inc()
         logger.error(f"Detection failed for task {task_id}: {e}", exc_info=True)
         try:
             async with async_session() as session:

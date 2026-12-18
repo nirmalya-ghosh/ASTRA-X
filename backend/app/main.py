@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.db.models import init_db
 from app.api.v1 import datasets, processing, detection, candidates, assistant, export, tasks, app_settings
-from app.api.v1 import photometry, lightcurve, astrometry_api
+from app.api.v1 import photometry, lightcurve, astrometry_api, auth, ml_ops
 
 logger = logging.getLogger("astrax")
 
@@ -110,6 +110,8 @@ def create_app() -> FastAPI:
     app.include_router(photometry.router, prefix=f"{api_prefix}/photometry", tags=["Photometry"])
     app.include_router(lightcurve.router, prefix=f"{api_prefix}/lightcurve", tags=["Lightcurve"])
     app.include_router(astrometry_api.router, prefix=f"{api_prefix}/astrometry", tags=["Astrometry"])
+    app.include_router(auth.router, prefix=f"{api_prefix}/auth", tags=["Auth"])
+    app.include_router(ml_ops.router, prefix=f"{api_prefix}/ml", tags=["ML Operations"])
     
 
 

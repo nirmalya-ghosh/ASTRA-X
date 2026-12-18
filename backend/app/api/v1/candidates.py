@@ -250,6 +250,58 @@ async def track(candidate_id: int, session: AsyncSession = Depends(get_session))
         .order_by(Frame.frame_index)
     )
     return [
-        dict(id=c.id, frame=f.frame_index, flux=c.flux, time=f.date_obs)
+        dict(
+            id=c.id,
+            frame=f.frame_index,
+            flux=c.flux,
+            time=f.date_obs,
+            ra=c.ra,
+            dec=c.dec,
+            x=c.x_centroid,
+            y=c.y_centroid,
+            snr=c.snr,
+        )
         for c, f in await session.execute(query)
     ]
+
+
+@router.get("/{candidate_id}/orbit")
+async def candidate_orbit(candidate_id: int, session: AsyncSession = Depends(get_session)):
+    """Compute or return Preliminary Orbit Determination (POD) for a candidate tracklet."""
+    import asyncio
+    from app.db.models import Frame
+    from astrax_engine.analysis.orbit import estimate_orbit
+
+    row = await get_candidate(candidate_id, session)
+    meta = row.metadata_json or {}
+    if not meta.get("track_id") or not meta.get("run_id"):
+        return {
+            "status": "insufficient_arc",
+            "observations_count": 1,
+            "note": "Tracklet linkage required for orbit determination.",
+            "estimated_elements": {"a": None, "e": None, "i": None},
+        }
+    query = (
+        select(Candidate, Frame)
+        .join(Frame, Candidate.frame_id == Frame.id)
+        .where(
+            Candidate.dataset_id == row.dataset_id,
+            Candidate.metadata_json["run_id"].as_integer() == meta["run_id"],
+            Candidate.metadata_json["track_id"].as_integer() == meta["track_id"],
+        )
+        .order_by(Frame.frame_index)
+    )
+    obs = [
+        {"ra": c.ra, "dec": c.dec, "time": f.date_obs}
+        for c, f in await session.execute(query)
+        if f.date_obs
+    ]
+    result = await asyncio.to_thread(estimate_orbit, obs)
+    if result is None:
+        return {
+            "status": "insufficient_arc",
+            "observations_count": len(obs),
+            "note": "At least three distinct observation epochs are required.",
+            "estimated_elements": {"a": None, "e": None, "i": None},
+        }
+    return result

@@ -14,6 +14,7 @@ export default function Solar() {
     reset: 0,
   });
   const [speed, rate] = useState(0);
+  const [filterText, setFilterText] = useState("");
   const current = useRef(view);
   useEffect(() => {
     current.current = view;
@@ -43,18 +44,36 @@ export default function Solar() {
   const i = Math.min(72, Math.floor(day)),
     d = distances[i] + (distances[i + 1] - distances[i]) * (day - i);
   const height = (n: number) => 90 - (80 * n) / Math.max(0.01, ...distances);
+  const filteredNames = names.filter((n) =>
+    n.toLowerCase().includes(filterText.trim().toLowerCase()),
+  );
   return (
     <AppShell>
       <main className="space-y-5">
         <div className="flex flex-wrap gap-4 items-center justify-between">
           <h1 className="text-3xl font-semibold">Solar system</h1>
           <div className="flex flex-wrap items-center gap-4">
+            <input
+              type="search"
+              aria-label="Search known objects"
+              placeholder="Search planet / asteroid..."
+              value={filterText}
+              onChange={(e) => {
+                const q = e.target.value;
+                setFilterText(q);
+                const match = names.find((n) =>
+                  n.toLowerCase().startsWith(q.trim().toLowerCase()),
+                );
+                if (match) set((v) => ({ ...v, target: match }));
+              }}
+              className="w-44 text-sm px-2.5 py-1 rounded border border-white/15 bg-black/50"
+            />
             <select
               aria-label="Object"
               value={target}
               onChange={(e) => set({ ...view, target: e.target.value as Name })}
             >
-              {names.map((n) => (
+              {(filteredNames.length ? filteredNames : names).map((n) => (
                 <option key={n}>{n}</option>
               ))}
             </select>

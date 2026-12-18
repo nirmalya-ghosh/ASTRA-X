@@ -1,26 +1,39 @@
 """Create, verify and serve observation files for a completed export task."""
 
-import asyncio, csv, json, logging
+import asyncio
+import csv
+import json
+import logging
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import settings
-from app.db.models import get_session, ProcessingTask, Dataset, Candidate
+from app.db.models import Candidate, Dataset, Frame, ProcessingTask, get_session
 from app.models.schemas import (
+    CandidateResponse,
     ExportRequest,
     ExportResponse,
     TaskStatusResponse,
-    CandidateResponse,
 )
 
 router = APIRouter()
-formats = {"json", "csv", "pdf", "fits"}
+formats = {"json", "csv", "pdf", "fits", "ades_psv", "ades_xml"}
 columns = "id frame_id dataset_id x_centroid y_centroid ra dec flux snr magnitude motion_speed detection_count confidence_score classification object_type".split()
 
 
-def generate(path, fmt, rows):
+def _extension_for(fmt: str) -> str:
+    if fmt == "ades_psv":
+        return "psv"
+    if fmt == "ades_xml":
+        return "xml"
+    return fmt
+
+
+def generate(path, fmt, rows, options=None):
+    options = options or {}
     if fmt == "json":
         path.write_text(json.dumps(rows, allow_nan=False, indent=2), encoding="utf8")
     elif fmt == "csv":
@@ -39,8 +52,8 @@ def generate(path, fmt, rows):
                     ]
                 )
     elif fmt == "fits":
-        from astropy.table import Table
         from astropy.io import fits
+        from astropy.table import Table
 
         data = {
             k: [
@@ -95,6 +108,28 @@ def generate(path, fmt, rows):
             )
             pdf.showPage()
         pdf.save()
+    elif fmt == "ades_psv":
+        from astrax_engine.io.exporters import export_ades_psv
+
+        content = export_ades_psv(
+            rows,
+            observatory_code=options.get("observatory_code", "500"),
+            observer=options.get("observer", "AstraX Observer"),
+            measurer=options.get("measurer", "AstraX Engine"),
+            ast_cat=options.get("ast_cat", "Gaia3"),
+        )
+        path.write_text(content, encoding="utf8")
+    elif fmt == "ades_xml":
+        from astrax_engine.io.exporters import export_ades_xml
+
+        content = export_ades_xml(
+            rows,
+            observatory_code=options.get("observatory_code", "500"),
+            observer=options.get("observer", "AstraX Observer"),
+            measurer=options.get("measurer", "AstraX Engine"),
+            ast_cat=options.get("ast_cat", "Gaia3"),
+        )
+        path.write_text(content, encoding="utf8")
     else:
         raise ValueError("Invalid format")
 
@@ -106,7 +141,7 @@ async def create_export(
     session: AsyncSession = Depends(get_session),
 ):
     if body.format not in formats or body.include_images:
-        raise HTTPException(422, "Select CSV, JSON, PDF or FITS without images")
+        raise HTTPException(422, "Select CSV, JSON, PDF, FITS, ADES_PSV, or ADES_XML without images")
     if not await session.get(Dataset, body.dataset_id):
         raise HTTPException(404, "Dataset not found")
     task = ProcessingTask(
@@ -130,28 +165,41 @@ async def _run_export(task_id, request):
         task.started_at = datetime.utcnow()
         await db.commit()
         try:
-            q = select(Candidate).where(Candidate.dataset_id == request.dataset_id)
+            q = (
+                select(Candidate, Frame)
+                .join(Frame, Candidate.frame_id == Frame.id)
+                .where(Candidate.dataset_id == request.dataset_id)
+            )
             if request.candidate_ids is not None:
                 q = q.where(Candidate.id.in_(request.candidate_ids))
-            rows = [
-                CandidateResponse.model_validate(c).model_dump(
+            rows = []
+            for c, f in (await db.execute(q.order_by(Candidate.id))).all():
+                d = CandidateResponse.model_validate(c).model_dump(
                     mode="json",
                     exclude=set() if request.include_metadata else {"metadata_json"},
                 )
-                for c in await db.scalars(q.order_by(Candidate.id))
-            ]
+                d["obs_time"] = f.date_obs
+                d["filter_name"] = f.filter_name
+                rows.append(d)
             if not rows:
                 raise ValueError("No matching observations")
-            path = settings.export_dir / f"{task_id}.{request.format}"
-            await asyncio.to_thread(generate, path, request.format, rows)
+            ext = _extension_for(request.format)
+            path = settings.export_dir / f"{task_id}.{ext}"
+            options = {
+                "observatory_code": getattr(request, "observatory_code", "500"),
+                "observer": getattr(request, "observer", "AstraX Observer"),
+                "measurer": getattr(request, "measurer", "AstraX Engine"),
+                "ast_cat": getattr(request, "ast_cat", "Gaia3"),
+            }
+            await asyncio.to_thread(generate, path, request.format, rows, options)
             task.status = "completed"
             task.progress = 1
             task.message = "Export ready"
-            task.result_json = dict(format=request.format, rows=len(rows))
-        except Exception:
+            task.result_json = dict(format=request.format, ext=ext, rows=len(rows))
+        except Exception as exc:
             logging.exception("Export failed")
             task.status = "failed"
-            task.error_message = "Unable to export. Check selection and file format."
+            task.error_message = str(exc) or "Unable to export. Check selection and file format."
         task.completed_at = datetime.utcnow()
         await db.commit()
 
@@ -167,10 +215,12 @@ async def get_export_status(task_id: int, session: AsyncSession = Depends(get_se
 @router.get("/{task_id}/download")
 async def download(task_id: int, session: AsyncSession = Depends(get_session)):
     task = await get_export_status(task_id, session)
-    fmt = (task.result_json or {}).get("format")
+    meta = task.result_json or {}
+    fmt = meta.get("format")
+    ext = meta.get("ext") or _extension_for(str(fmt or ""))
     if task.status != "completed" or fmt not in formats:
         raise HTTPException(409, "Export unavailable")
-    path = settings.export_dir / f"{task_id}.{fmt}"
+    path = settings.export_dir / f"{task_id}.{ext}"
     if not path.is_file():
         raise HTTPException(404, "File missing")
     return FileResponse(path, filename="astrax-" + path.name)

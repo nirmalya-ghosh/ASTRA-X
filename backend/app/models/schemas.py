@@ -191,10 +191,14 @@ class ReportRequest(BaseModel):
 
 class ExportRequest(BaseModel):
     dataset_id: int
-    format: str = "csv"  # csv, json, pdf, png, zip
+    format: str = "csv"  # csv, json, pdf, fits, ades_psv, ades_xml
     candidate_ids: Optional[list[int]] = None
     include_images: bool = False
     include_metadata: bool = True
+    observatory_code: str = Field(default="500", min_length=3, max_length=3)
+    observer: str = "AstraX Observer"
+    measurer: str = "AstraX Engine"
+    ast_cat: str = "Gaia3"
 
 
 class ExportResponse(BaseModel):

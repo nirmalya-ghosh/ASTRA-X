@@ -46,7 +46,9 @@ async def solve_wcs(req: WCSRequest):
                 raise HTTPException(404, f"Frame {req.frame_index} not found")
 
         from pathlib import Path
-        frame_path = Path(ds.source_path) / frame.filename
+        frame_path = Path(frame.file_path)
+        if not frame_path.exists():
+            frame_path = Path(ds.source_path) / frame.filename
 
         if not frame_path.exists():
             raise HTTPException(404, "File not found")

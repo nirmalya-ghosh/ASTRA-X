@@ -11,6 +11,7 @@ from app.api.v1.datasets import _index_dataset
 from app.api.v1.detection import run_detection
 from app.db.models import Base, Dataset, Frame, ProcessingTask, async_session, engine
 from app.models.schemas import DetectionRequest
+from app.services import task_scheduler
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -49,7 +50,14 @@ async def test_index_dataset_background_task_uses_independent_session(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_run_detection_commits_task_before_background_dispatch():
+async def test_run_detection_commits_task_before_background_dispatch(monkeypatch):
+    dispatched = []
+
+    def fake_schedule(background_tasks, func, *args):
+        dispatched.append((func, args))
+
+    monkeypatch.setattr("app.api.v1.detection.schedule_coroutine", fake_schedule)
+
     async with async_session() as session:
         dataset = Dataset(name="Ready", source_path="unused.csv", status="ready")
         session.add(dataset)
@@ -67,4 +75,4 @@ async def test_run_detection_commits_task_before_background_dispatch():
     assert task is not None
     assert task.status == "pending"
     assert task.task_type == "detection"
-    assert len(background_tasks.tasks) == 1
+    assert len(dispatched) == 1

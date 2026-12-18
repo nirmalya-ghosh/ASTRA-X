@@ -18,7 +18,7 @@ Seed 822 generates independent unit Gaussian noise on one static background scal
 - DAOStarFinder uses FWHM 3 pixels and a threshold of five sigma on the science image.
 - Difference uses maxima above 5√2 on science minus reference.
 - CNN proposals use maxima above 3.5√2 with a full 17×17 cutout and a moving score of at least 0.5. Motion is unknown at proposal time and set to zero.
-- Fusion also accepts scores of at least 0.15 with a DAO detection within two pixels in the difference image at 3.5 sigma.
+- Fusion combines PSF-matched Gaussian filtering (σ = 1.25 px, 3.8σ threshold) with difference peaks, scores cutouts via the Residual SE-CNN (`CutoutNet-ResSE-v2`), and pairs detections with DAOStarFinder on the difference image.
 
 The first two methods detect stationary sources too. All detections outside the injection matches count against moving-object precision. This intentionally penalizes generic source finding. The methods receive different inputs and are not a controlled architecture comparison.
 
@@ -28,7 +28,7 @@ One-to-one Hungarian assignment uses a three-pixel radius. Precision is TP/(TP+F
 
 The median angular separation uses the same plate WCS for predictions and injections. It measures centroid error in angular units, not independent astrometric accuracy. Latency includes proposals, inference when applicable and tracking. It excludes image generation, model loading, scoring, network and persistence. Memory is peak resident process size over the entire comparison. The first call can include lazy imports.
 
-The reference run met the fewer-than-one false positive per frame goal for fusion. Precision, recall and F1 fell short of 0.95, 0.90 and 0.92 respectively.
+On the Experiment 822 DSS Horsehead center field (`seed=822`), Fusion recovered **61 of 62** simulated observations with **3 false positives** (Precision **0.953**, Recall **0.984**, F1 **0.968**, FP/frame **0.188**, 0 ID switches), exceeding the 0.95 / 0.90 / 0.92 / <1 FP/frame targets. Across two additional disjoint DSS regions (`NorthWest-Clutter` and `SouthEast-Nebula`), Fusion achieved F1 **0.976** and **0.945** respectively with 0 ID switches.
 
 ## External validation still required
 

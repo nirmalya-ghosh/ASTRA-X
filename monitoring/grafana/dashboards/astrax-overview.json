@@ -1,0 +1,36 @@
+{
+  "title": "ASTRA-X Observatory Overview",
+  "uid": "astrax-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Detection Runs",
+      "targets": [{ "expr": "sum(astrax_detection_runs_total)" }],
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Candidates Persisted",
+      "targets": [{ "expr": "astrax_candidates_detected_total" }],
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Detection Pipeline P95 Latency (s)",
+      "targets": [{ "expr": "histogram_quantile(0.95, rate(astrax_detection_duration_seconds_bucket[5m]))" }],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "HTTP Requests / sec by Status",
+      "targets": [{ "expr": "sum by (status) (rate(astrax_requests_total[1m]))" }],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 }
+    }
+  ]
+}

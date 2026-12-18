@@ -1,8 +1,8 @@
-# CutoutNet synthetic-v1
+# CutoutNet-ResSE-v2 (synthetic-v1 bundle)
 
-This experimental seven-way classifier was trained on CPU with two PyTorch convolution blocks and a head combining pooled image features, speed and central difference flux. Inputs are normalized science, reference and difference cutouts, each 17×17 pixels. The speed input in the generator is random and independent of class. Do not infer that the model learned kinematics.
+This experimental seven-way classifier was trained on CPU with Residual Squeeze-and-Excitation (SE) convolution blocks, an auxiliary MLP, and a fusion head combining pooled image features, speed, and central difference flux. Inputs are normalized science, reference and difference cutouts, each 17×17 pixels. The speed input in the generator is random and independent of class. Do not infer that the model learned kinematics.
 
-Training used 2,100 procedurally generated examples, 420 validation examples and 420 test examples with independent seeds 42, 43 and 44. Each split uses the same simple shape generator. Classes are moving-like point source, star, galaxy, cosmic ray, streak, hot pixel and artifact. The generator produces balanced labels. The loss uses inverse frequency weights and training rotates cutouts through quarter turns.
+Training used 4,200 procedurally generated examples, 840 validation examples and 840 test examples with independent seeds 42, 43 and 44. Each split uses the same multi-regime shape generator (SNR 3.2–24 with optional sky background gradients). Classes are moving-like point source, star, galaxy, cosmic ray, streak, hot pixel and artifact. The generator produces balanced labels. The loss uses inverse frequency weights with label smoothing (0.02), cosine LR scheduling, and dihedral augmentations (rotations + flips).
 
 The training command fits one temperature on validation logits, saves the confusion matrix and moving-class precision-recall samples to model.json, and emits a Grad-CAM array for one test example. It compares PyTorch and ONNX predictions on eight examples. The [bundled report](../../backend/models/synthetic-v1/model.json) includes all class scores. High synthetic accuracy is expected because many classes have distinct procedural shapes.
 

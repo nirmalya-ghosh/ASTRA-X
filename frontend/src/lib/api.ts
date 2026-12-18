@@ -278,6 +278,8 @@ export const api = {
 
     verify: (id: number) =>
       apiFetch<Candidate>("/candidates/" + id + "/verify", { method: "POST" }),
+    orbit: (id: number) =>
+      apiFetch<Record<string, unknown>>("/candidates/" + id + "/orbit"),
     review: (
       id: number,
       data: { classification: string; object_type?: string; notes?: string },
@@ -339,11 +341,42 @@ export const api = {
       dataset_id: number;
       format: string;
       candidate_ids?: number[];
+      observatory_code?: string;
+      observer?: string;
+      measurer?: string;
+      ast_cat?: string;
     }) =>
       apiFetch<{ task_id: number; format: string; status: string }>("/export", {
         method: "POST",
         body: JSON.stringify(data),
       }),
+  },
+
+  // Auth & ML Operations
+  auth: {
+    me: () => apiFetch<Record<string, unknown>>("/auth/me"),
+    login: (data: { username: string; password: string }) =>
+      apiFetch<Record<string, unknown>>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    register: (data: { username: string; password: string; email?: string }) =>
+      apiFetch<Record<string, unknown>>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    logout: () => apiFetch<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  },
+
+  ml: {
+    status: () => apiFetch<Record<string, unknown>>("/ml/status"),
+    gradcam: (candidateId: number) =>
+      apiFetch<{
+        candidate_id: number;
+        cutout_size: number;
+        heatmap: number[][];
+        method: string;
+      }>(`/ml/gradcam/${candidateId}`),
   },
 
   // Settings

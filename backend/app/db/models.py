@@ -23,11 +23,30 @@ class Base(DeclarativeBase):
     pass
 
 
+class User(Base):
+    """Represents a registered AstraX observatory researcher."""
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    email: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="researcher")  # researcher, admin
+    storage_quota_bytes: Mapped[int] = mapped_column(Integer, default=2 * 1024 ** 3)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("idx_users_username", "username"),
+    )
+
+
 class Dataset(Base):
     """Represents an imported astronomical dataset."""
     __tablename__ = "datasets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     source_path: Mapped[str] = mapped_column(String(1024), nullable=False)
@@ -43,6 +62,7 @@ class Dataset(Base):
     __table_args__ = (
         Index("idx_datasets_status", "status"),
         Index("idx_datasets_created", "created_at"),
+        Index("idx_datasets_owner", "owner_id"),
     )
 
 
@@ -144,6 +164,7 @@ class ProcessingTask(Base):
     __tablename__ = "processing_tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     task_type: Mapped[str] = mapped_column(String(50), nullable=False)  # index, calibrate, detect, export
     dataset_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("datasets.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="pending")  # pending, running, completed, failed, cancelled

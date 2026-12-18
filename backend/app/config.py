@@ -34,16 +34,24 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./astrax.db"
 
     # Storage
+    storage_backend: str = "local"  # local or s3
+    s3_endpoint_url: Optional[str] = None
+    s3_bucket: str = "astrax-observations"
+    s3_access_key: Optional[str] = None
+    s3_secret_key: Optional[str] = None
     data_dir: Path = Path("./data")
     upload_dir: Path = Path("./data/uploads")
     cache_dir: Path = Path("./data/cache")
     export_dir: Path = Path("./data/exports")
 
-    # Processing
+    # Processing & Multi-tenant Access
     workspace_key: str = ""
+    require_user_auth: bool = False
+    default_user_quota_bytes: int = 2 * 1024 ** 3
     secure_cookie: bool = True
     writes_per_minute: int = 60
     broker_url: str = ""
+    mlflow_tracking_uri: Optional[str] = None
     import_root: Optional[Path] = None
     max_upload_bytes: int = 512*1024*1024
     max_expanded_bytes: int = 2*1024**3

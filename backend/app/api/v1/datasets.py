@@ -15,12 +15,14 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db.models import get_session, Dataset, Frame
+from app.db.models import get_session, Dataset, Frame, User
 from app.models.schemas import (
     DatasetResponse, DatasetListResponse, DatasetImportFolder,
     FrameResponse, FrameHeaderResponse
 )
+from app.services.access import get_current_user_optional
 from app.services.file_types import DATA_EXTS, FITS_EXTS, IMAGE_EXTS, is_supported_file, normalized_extension
+from app.services.storage import get_storage
 from app.services.task_scheduler import schedule_coroutine
 
 logger = logging.getLogger("astrax.datasets")
@@ -208,11 +210,22 @@ async def upload_dataset(
     file: UploadFile = File(...),
     name: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
+    user: Optional[User] = Depends(get_current_user_optional),
     session: AsyncSession = Depends(get_session),
 ):
     """Upload a FITS file or ZIP archive."""
     if not file.filename or Path(file.filename).name!=file.filename or any(ch in file.filename for ch in ("/",chr(92),":")) or file.filename in (".",".."):
         raise HTTPException(400,"Invalid filename")
+    if user:
+        used_bytes = (
+            await session.scalar(
+                select(func.coalesce(func.sum(Dataset.total_size_bytes), 0)).where(
+                    Dataset.owner_id == user.id
+                )
+            )
+        ) or 0
+        if used_bytes >= user.storage_quota_bytes:
+            raise HTTPException(413, "User storage quota exceeded")
     upload_id = str(uuid.uuid4())
     upload_path = settings.upload_dir / upload_id
     upload_path.mkdir(parents=True, exist_ok=True)
@@ -230,7 +243,14 @@ async def upload_dataset(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
+    if settings.storage_backend.lower() == "s3":
+        try:
+            get_storage().put_file(file_path, f"uploads/{upload_id}/{file.filename}")
+        except Exception as exc:
+            logger.warning("Object storage mirror skipped: %s", exc)
+
     dataset = Dataset(
+        owner_id=user.id if user else None,
         name=name or file.filename,
         description=description,
         source_path=str(file_path),
@@ -277,11 +297,23 @@ async def list_datasets(
     skip: int = 0,
     limit: int = 50,
     status: Optional[str] = None,
+    user: Optional[User] = Depends(get_current_user_optional),
     session: AsyncSession = Depends(get_session),
 ):
-    """List all datasets with optional filtering."""
+    """List datasets visible to the current workspace/user."""
+    from sqlalchemy import or_
+
     query = select(Dataset).order_by(Dataset.created_at.desc())
     count_query = select(func.count(Dataset.id))
+
+    if user and user.role != "admin":
+        vis = or_(Dataset.owner_id == user.id, Dataset.owner_id.is_(None))
+        query = query.where(vis)
+        count_query = count_query.where(vis)
+    elif not user:
+        vis = Dataset.owner_id.is_(None)
+        query = query.where(vis)
+        count_query = count_query.where(vis)
 
     if status:
         query = query.where(Dataset.status == status)
@@ -297,12 +329,15 @@ async def list_datasets(
 @router.get("/{dataset_id}", response_model=DatasetResponse)
 async def get_dataset(
     dataset_id: int,
+    user: Optional[User] = Depends(get_current_user_optional),
     session: AsyncSession = Depends(get_session),
 ):
     """Get dataset details."""
     dataset = await session.get(Dataset, dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
+    if dataset.owner_id is not None and (not user or (user.id != dataset.owner_id and user.role != "admin")):
+        raise HTTPException(status_code=403, detail="Dataset owned by another user")
     return dataset
 
 
@@ -431,12 +466,15 @@ async def get_frame_preview(
 @router.delete("/{dataset_id}", status_code=204)
 async def delete_dataset(
     dataset_id: int,
+    user: Optional[User] = Depends(get_current_user_optional),
     session: AsyncSession = Depends(get_session),
 ):
     """Delete a dataset and its frames."""
     dataset = await session.get(Dataset, dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
+    if dataset.owner_id is not None and (not user or (user.id != dataset.owner_id and user.role != "admin")):
+        raise HTTPException(status_code=403, detail="Dataset owned by another user")
 
     # Clean up uploaded files
     upload_path = settings.upload_dir / str(dataset_id)

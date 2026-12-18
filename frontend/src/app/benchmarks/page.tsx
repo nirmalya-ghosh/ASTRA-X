@@ -4,6 +4,7 @@ import Link from "next/link";
 
 export default function Benchmarks() {
   const fusion = report.results.find((r) => r.method === "Fusion")!;
+  const multiField = (report as { multi_field?: Array<Record<string, unknown>> }).multi_field ?? [];
   return (
     <AppShell>
       <main className="max-w-7xl mx-auto space-y-7">
@@ -15,7 +16,7 @@ export default function Benchmarks() {
           Four simulated moving sources on one fixed STScI DSS sky image.{" "}
           {report.frames} generated frames include 62 visible injections and 80
           transient pixel artifacts. This measures injection recovery on a
-          single field.
+          single field alongside disjoint DSS sky regions.
         </p>
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {Object.entries({
@@ -81,6 +82,37 @@ export default function Benchmarks() {
             </tbody>
           </table>
         </div>
+        {multiField.length > 0 && (
+          <section className="glass-card overflow-x-auto p-5 space-y-3">
+            <h2 className="text-lg font-semibold">Disjoint DSS field generalization (Fusion)</h2>
+            <table className="w-full text-sm text-right whitespace-nowrap">
+              <thead>
+                <tr>
+                  {["Sky region", "Precision", "Recall", "F1", "FP/frame", "P50 ms", "ID switches"].map(
+                    (h) => (
+                      <th key={h} className="p-3">
+                        {h}
+                      </th>
+                    ),
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {multiField.map((f) => (
+                  <tr className="border-t border-white/10" key={String(f.field)}>
+                    <th className="p-3 text-left">{String(f.field)}</th>
+                    <td className="p-3 font-mono">{Number(f.precision).toFixed(3)}</td>
+                    <td className="p-3 font-mono">{Number(f.recall).toFixed(3)}</td>
+                    <td className="p-3 font-mono">{Number(f.f1).toFixed(3)}</td>
+                    <td className="p-3 font-mono">{Number(f.fp_frame).toFixed(3)}</td>
+                    <td className="p-3 font-mono">{Number(f.p50_ms).toFixed(2)}</td>
+                    <td className="p-3 font-mono">{String(f.switches)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
         <p>
           Targets · Precision ≥ 0.95 · Recall ≥ 0.90 · F1 ≥ 0.92 · Fewer than
           one false positive per frame.

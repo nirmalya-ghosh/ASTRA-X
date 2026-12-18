@@ -28,10 +28,10 @@ class Settings(BaseSettings):
     # Server
     host: str = "0.0.0.0"
     port: int = 8000
-    cors_origins: list[str] = ["*"]
+    cors_origins: list[str] = ["http://localhost:3000","http://127.0.0.1:3000"]
 
     # Database
-    database_url: str = "postgresql+psycopg://postgres:postgres@db.xxxxxxxxxxxx.supabase.co:5432/postgres"
+    database_url: str = "sqlite+aiosqlite:///./astrax.db"
 
     # Storage
     data_dir: Path = Path("./data")
@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     export_dir: Path = Path("./data/exports")
 
     # Processing
+    workspace_key: str = ""
+    secure_cookie: bool = True
+    writes_per_minute: int = 60
+    broker_url: str = ""
+    import_root: Optional[Path] = None
+    max_upload_bytes: int = 512*1024*1024
+    max_expanded_bytes: int = 2*1024**3
     max_workers: int = 4
     gpu_enabled: bool = False
     chunk_size: int = 1024 * 1024 * 10  # 10MB upload chunks

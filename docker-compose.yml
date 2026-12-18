@@ -1,38 +1,47 @@
-version: "3.9"
-
+x-api: &api
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  environment:
+    ASTRAX_DATABASE_URL: postgresql+psycopg://astrax:local@postgres:5432/astrax
+    ASTRAX_BROKER_URL: redis://redis:6379/0
+    ASTRAX_WORKSPACE_KEY: ${ASTRAX_WORKSPACE_KEY:-}
+    ASTRAX_SECURE_COOKIE: ${ASTRAX_SECURE_COOKIE:-false}
+    GIT_COMMIT: ${GIT_COMMIT:-}
+  volumes:
+    - observations:/app/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started
+  restart: unless-stopped
 services:
-  # ── Frontend (Next.js) ──────────────────────────────────────
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    ports:
-      - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
-    depends_on:
-      - backend
-    volumes:
-      - ./frontend/src:/app/src
-    restart: unless-stopped
-
-  # ── Backend (FastAPI) ───────────────────────────────────────
+    build: ./frontend
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [backend]
   backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    ports:
-      - "8000:8000"
+    <<: *api
+    ports: ["127.0.0.1:8000:8000"]
+  worker:
+    <<: *api
+    command: celery -A app.worker:worker worker --concurrency=2 --loglevel=INFO
+  postgres:
+    image: postgres:16-alpine
     environment:
-      - ASTRAX_DATABASE_URL=postgresql+asyncpg://postgres:postgres@db.xxxxxxxxxxxx.supabase.co:5432/postgres
-      - ASTRAX_DATA_DIR=/app/data
-      - ASTRAX_UPLOAD_DIR=/app/data/uploads
-      - ASTRAX_CACHE_DIR=/app/data/cache
-      - ASTRAX_EXPORT_DIR=/app/data/exports
-      - ASTRAX_DEBUG=false
-    volumes:
-      - astrax-data:/app/data
-    restart: unless-stopped
-
+      POSTGRES_USER: astrax
+      POSTGRES_PASSWORD: local
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U astrax"]
+      interval: 3s
+      retries: 15
+    volumes: ["db:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: ["queue:/data"]
 volumes:
-  astrax-data:
+  observations:
+  db:
+  queue:

@@ -54,9 +54,11 @@ async def _index_dataset(dataset_id: int, source_path: str):
                     extract_dir.mkdir(parents=True, exist_ok=True)
                     with zipfile.ZipFile(source, 'r') as zf:
                         extract_root = extract_dir.resolve()
+                        if len(zf.infolist())>4096 or sum(m.file_size for m in zf.infolist())>settings.max_expanded_bytes:
+                            raise ValueError("Archive exceeds extraction limits")
                         for member in zf.infolist():
                             member_path = (extract_dir / member.filename).resolve()
-                            if not str(member_path).startswith(str(extract_root)):
+                            if not member_path.is_relative_to(extract_root):
                                 logger.warning(f"Skipping unsafe ZIP member path: {member.filename}")
                                 continue
                             if member.is_dir():
@@ -68,12 +70,12 @@ async def _index_dataset(dataset_id: int, source_path: str):
                     for root, _, files in os.walk(extract_dir):
                         for f in files:
                             if is_supported_file(f):
-                                target_files.append(Path(root) / f)
+                                if (Path(root)/f).resolve().is_relative_to(source.resolve() if source.is_dir() else extract_dir.resolve()): target_files.append(Path(root) / f)
             elif source.is_dir():
                 for root, _, files in os.walk(source):
                     for f in files:
                         if is_supported_file(f):
-                            target_files.append(Path(root) / f)
+                            if (Path(root)/f).resolve().is_relative_to(source.resolve() if source.is_dir() else extract_dir.resolve()): target_files.append(Path(root) / f)
 
             target_files.sort(key=lambda p: p.name)
             total_size = sum(f.stat().st_size for f in target_files)
@@ -104,9 +106,13 @@ async def _index_dataset(dataset_id: int, source_path: str):
                 if ext in FITS_EXTS and has_astropy:
                     header_dict["file_type"] = "fits"
                     try:
-                        with astropy_fits.open(str(fpath), memmap=True) as hdul:
+                        with astropy_fits.open(str(fpath), memmap=False) as hdul:
                             hdr = hdul[0].header
-                            data = hdul[0].data
+                            image_hdu=next((h for h in hdul if h.is_image and h.header.get("NAXIS",0)>=2),None)
+                            if image_hdu is None:raise ValueError("No FITS image plane")
+                            hdr=hdr.copy()
+                            hdr.update(image_hdu.header)
+                            data = image_hdu.data
 
                             if data is not None:
                                 frame.width = data.shape[-1] if len(data.shape) >= 2 else None
@@ -118,8 +124,8 @@ async def _index_dataset(dataset_id: int, source_path: str):
                             frame.filter_name = hdr.get("FILTER") or hdr.get("FILTNAM")
                             frame.date_obs = hdr.get("DATE-OBS")
                             frame.instrument = hdr.get("INSTRUME")
-                            frame.ra = hdr.get("RA") or hdr.get("CRVAL1")
-                            frame.dec = hdr.get("DEC") or hdr.get("CRVAL2")
+                            frame.ra = hdr.get("CRVAL1")
+                            frame.dec = hdr.get("CRVAL2")
 
                             for key in hdr.keys():
                                 if key and key != "COMMENT" and key != "HISTORY":
@@ -132,7 +138,7 @@ async def _index_dataset(dataset_id: int, source_path: str):
                                     except Exception:
                                         pass
                     except Exception as e:
-                        logger.error(f"Error reading FITS header for {fpath}: {e}")
+                        raise ValueError(f"Invalid FITS file {fpath.name}") from e
 
                 elif ext in IMAGE_EXTS and has_pil:
                     header_dict["file_type"] = "image"
@@ -205,6 +211,8 @@ async def upload_dataset(
     session: AsyncSession = Depends(get_session),
 ):
     """Upload a FITS file or ZIP archive."""
+    if not file.filename or Path(file.filename).name!=file.filename or any(ch in file.filename for ch in ("/",chr(92),":")) or file.filename in (".",".."):
+        raise HTTPException(400,"Invalid filename")
     upload_id = str(uuid.uuid4())
     upload_path = settings.upload_dir / upload_id
     upload_path.mkdir(parents=True, exist_ok=True)
@@ -214,7 +222,11 @@ async def upload_dataset(
     try:
         with open(file_path, "wb") as f:
             while chunk := await file.read(settings.chunk_size):
+                if f.tell()+len(chunk)>settings.max_upload_bytes:raise HTTPException(413,"Upload too large")
                 f.write(chunk)
+    except HTTPException:
+        file_path.unlink(missing_ok=True)
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
@@ -240,7 +252,9 @@ async def import_folder(
     session: AsyncSession = Depends(get_session),
 ):
     """Import a dataset from a local filesystem path."""
-    source = Path(body.path)
+    source = Path(body.path).resolve()
+    if not settings.import_root or not source.is_relative_to(settings.import_root.resolve()):
+        raise HTTPException(403,"Folder imports require ASTRAX_IMPORT_ROOT")
     if not source.exists():
         raise HTTPException(status_code=404, detail=f"Path not found: {body.path}")
 
@@ -332,6 +346,7 @@ async def get_frame_header(
 async def get_frame_preview(
     dataset_id: int,
     frame_index: int,
+    raw:bool=False,
     stretch: str = "zscale",
     colormap: str = "gray",
     session: AsyncSession = Depends(get_session),
@@ -354,7 +369,7 @@ async def get_frame_preview(
         import numpy as np
         from PIL import Image
 
-        with astropy_fits.open(frame.file_path, memmap=True) as hdul:
+        with astropy_fits.open(frame.file_path, memmap=False) as hdul:
             data = hdul[0].data
             if data is None:
                 # Try first extension with data
@@ -379,6 +394,10 @@ async def get_frame_preview(
                 interval = MinMaxInterval()
 
             vmin, vmax = interval.get_limits(data)
+            if raw:
+                from fastapi import Response
+                h,w=data.shape
+                return Response(np.array([w,h,vmin,vmax],dtype="<f4").tobytes()+data.astype("<f4").tobytes(),media_type="application/octet-stream")
             data = np.clip((data - vmin) / (vmax - vmin + 1e-10), 0, 1)
 
             # Convert to 8-bit image

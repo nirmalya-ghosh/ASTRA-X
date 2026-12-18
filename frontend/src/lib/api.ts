@@ -4,12 +4,16 @@
  */
 
 export function getApiUrl(): string {
-  let url = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+  let url =
+    process.env.NEXT_PUBLIC_API_URL ||
+    (typeof window !== "undefined" && window.location.hostname === "127.0.0.1"
+      ? "http://127.0.0.1:8000/api/v1"
+      : "http://localhost:8000/api/v1");
   // Gracefully handle if the user forgot to append /api/v1 in their Vercel settings
   if (!url.includes("/api/v1")) {
-    url = url.replace(/\/+$/, '') + "/api/v1";
+    url = url.replace(/\/+$/, "") + "/api/v1";
   }
-  return url.replace(/\/+$/, '');
+  return url.replace(/\/+$/, "");
 }
 
 const API_BASE = getApiUrl();
@@ -29,7 +33,10 @@ class ApiError extends Error {
   }
 }
 
-async function apiFetch<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
+async function apiFetch<T>(
+  endpoint: string,
+  options: FetchOptions = {},
+): Promise<T> {
   const { params, ...fetchOptions } = options;
 
   let url = `${API_BASE}${endpoint}`;
@@ -46,6 +53,7 @@ async function apiFetch<T>(endpoint: string, options: FetchOptions = {}): Promis
   }
 
   const response = await fetch(url, {
+    credentials: "include",
     ...fetchOptions,
     headers: {
       "Content-Type": "application/json",
@@ -53,8 +61,12 @@ async function apiFetch<T>(endpoint: string, options: FetchOptions = {}): Promis
     },
   });
 
+  if (response.status === 401 && typeof window !== "undefined")
+    window.location.assign("/login");
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ detail: response.statusText }));
+    const error = await response
+      .json()
+      .catch(() => ({ detail: response.statusText }));
     throw new ApiError(response.status, error.detail || "Unknown error");
   }
 
@@ -99,6 +111,7 @@ export interface Frame {
 export interface Candidate {
   id: number;
   frame_id: number;
+  metadata_json?: Record<string, unknown>;
   dataset_id: number;
   x_centroid: number;
   y_centroid: number;
@@ -141,7 +154,10 @@ export interface TaskStatus {
 
 export const api = {
   // Health
-  health: () => apiFetch<{ status: string; version: string; gpu_available: boolean }>("/health"),
+  health: () =>
+    apiFetch<{ status: string; version: string; gpu_available: boolean }>(
+      "/health",
+    ),
 
   // Datasets
   datasets: {
@@ -150,7 +166,11 @@ export const api = {
 
     get: (id: number) => apiFetch<Dataset>(`/datasets/${id}`),
 
-    importFolder: (data: { path: string; name?: string; description?: string }) =>
+    importFolder: (data: {
+      path: string;
+      name?: string;
+      description?: string;
+    }) =>
       apiFetch<Dataset>("/datasets/import-folder", {
         method: "POST",
         body: JSON.stringify(data),
@@ -160,11 +180,18 @@ export const api = {
       apiFetch<Frame[]>(`/datasets/${datasetId}/frames`),
 
     frameHeader: (datasetId: number, frameIndex: number) =>
-      apiFetch<{ frame_id: number; filename: string; headers: Record<string, unknown> }>(
-        `/datasets/${datasetId}/frames/${frameIndex}/header`
-      ),
+      apiFetch<{
+        frame_id: number;
+        filename: string;
+        headers: Record<string, unknown>;
+      }>(`/datasets/${datasetId}/frames/${frameIndex}/header`),
 
-    framePreviewUrl: (datasetId: number, frameIndex: number, stretch = "zscale", colormap = "gray") =>
+    framePreviewUrl: (
+      datasetId: number,
+      frameIndex: number,
+      stretch = "zscale",
+      colormap = "gray",
+    ) =>
       `${API_BASE}/datasets/${datasetId}/frames/${frameIndex}/preview?stretch=${stretch}&colormap=${colormap}`,
 
     delete: (id: number) =>
@@ -176,12 +203,15 @@ export const api = {
       if (name) formData.append("name", name);
 
       const response = await fetch(`${API_BASE}/datasets`, {
+        credentials: "include",
         method: "POST",
         body: formData,
       });
 
       if (!response.ok) {
-        const error = await response.json().catch(() => ({ detail: "Upload failed" }));
+        const error = await response
+          .json()
+          .catch(() => ({ detail: "Upload failed" }));
         throw new ApiError(response.status, error.detail);
       }
 
@@ -191,10 +221,16 @@ export const api = {
 
   // Detection
   detection: {
+    replay: (id: number) =>
+      apiFetch<TaskStatus>("/detection/" + id + "/replay", { method: "POST" }),
+    demo: () => apiFetch<TaskStatus>("/detection/demo", { method: "POST" }),
     run: (data: {
       dataset_id: number;
       fwhm?: number;
       threshold_sigma?: number;
+      min_persistence?: number;
+      enable_motion_detection?: boolean;
+      enable_false_positive_filter?: boolean;
       motion_threshold?: number;
     }) =>
       apiFetch<TaskStatus>("/detection/run", {
@@ -205,7 +241,14 @@ export const api = {
 
   // Processing
   processing: {
-    run: (data: { dataset_id: number; steps?: Array<{ name: string; enabled: boolean; params?: Record<string, unknown> }> }) =>
+    run: (data: {
+      dataset_id: number;
+      steps?: Array<{
+        name: string;
+        enabled: boolean;
+        params?: Record<string, unknown>;
+      }>;
+    }) =>
       apiFetch<TaskStatus>("/processing/run", {
         method: "POST",
         body: JSON.stringify(data),
@@ -217,20 +260,28 @@ export const api = {
     list: (params?: {
       dataset_id?: number;
       classification?: string;
+      run_id?: number;
       min_confidence?: number;
       sort_by?: string;
       sort_order?: string;
       page?: number;
       page_size?: number;
     }) =>
-      apiFetch<{ candidates: Candidate[]; total: number; page: number; page_size: number }>(
-        "/candidates",
-        { params }
-      ),
+      apiFetch<{
+        candidates: Candidate[];
+        total: number;
+        page: number;
+        page_size: number;
+      }>("/candidates", { params }),
 
     get: (id: number) => apiFetch<Candidate>(`/candidates/${id}`),
 
-    review: (id: number, data: { classification: string; object_type?: string; notes?: string }) =>
+    verify: (id: number) =>
+      apiFetch<Candidate>("/candidates/" + id + "/verify", { method: "POST" }),
+    review: (
+      id: number,
+      data: { classification: string; object_type?: string; notes?: string },
+    ) =>
       apiFetch<Candidate>(`/candidates/${id}`, {
         method: "PATCH",
         body: JSON.stringify(data),
@@ -253,31 +304,46 @@ export const api = {
 
   // AI Assistant
   assistant: {
-    chat: (data: { message: string; session_id?: string; context?: Record<string, unknown> }) =>
-      apiFetch<{ session_id: string; role: string; content: string; created_at: string }>(
-        "/assistant/chat",
-        { method: "POST", body: JSON.stringify(data) }
-      ),
+    chat: (data: {
+      message: string;
+      session_id?: string;
+      context?: Record<string, unknown>;
+    }) =>
+      apiFetch<{
+        session_id: string;
+        role: string;
+        content: string;
+        created_at: string;
+      }>("/assistant/chat", { method: "POST", body: JSON.stringify(data) }),
 
     explain: (candidateId: number) =>
       apiFetch<{ candidate_id: number; explanation: string }>(
         `/assistant/explain?candidate_id=${candidateId}`,
-        { method: "POST" }
+        { method: "POST" },
       ),
 
     history: (sessionId: string) =>
-      apiFetch<Array<{ session_id: string; role: string; content: string; created_at: string }>>(
-        `/assistant/history?session_id=${sessionId}`
-      ),
+      apiFetch<
+        Array<{
+          session_id: string;
+          role: string;
+          content: string;
+          created_at: string;
+        }>
+      >(`/assistant/history?session_id=${sessionId}`),
   },
 
   // Export
   export: {
-    create: (data: { dataset_id: number; format: string; candidate_ids?: number[] }) =>
-      apiFetch<{ task_id: number; format: string; status: string }>(
-        "/export",
-        { method: "POST", body: JSON.stringify(data) }
-      ),
+    create: (data: {
+      dataset_id: number;
+      format: string;
+      candidate_ids?: number[];
+    }) =>
+      apiFetch<{ task_id: number; format: string; status: string }>("/export", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
   },
 
   // Settings
@@ -293,13 +359,30 @@ export const api = {
 
   // Photometry (from astrokit integration)
   photometry: {
-    run: (data: { dataset_id: number; frame_index?: number; method?: string; aperture_radius?: number; sigma_psf?: number; threshold?: number }) =>
-      apiFetch<{ dataset_id: number; method: string; n_sources: number; sources: Array<Record<string, unknown>> }>("/photometry/run", {
+    run: (data: {
+      dataset_id: number;
+      frame_index?: number;
+      method?: string;
+      aperture_radius?: number;
+      sigma_psf?: number;
+      threshold?: number;
+    }) =>
+      apiFetch<{
+        dataset_id: number;
+        method: string;
+        n_sources: number;
+        sources: Array<Record<string, unknown>>;
+      }>("/photometry/run", {
         method: "POST",
         body: JSON.stringify(data),
       }),
 
-    calibrate: (data: { dataset_id: number; zero_point?: number; extinction_coeff?: number; airmass?: number }) =>
+    calibrate: (data: {
+      dataset_id: number;
+      zero_point?: number;
+      extinction_coeff?: number;
+      airmass?: number;
+    }) =>
       apiFetch<Record<string, unknown>>("/photometry/calibrate", {
         method: "POST",
         body: JSON.stringify(data),
@@ -308,13 +391,29 @@ export const api = {
 
   // Lightcurve (from astrokit integration)
   lightcurve: {
-    generate: (data: { dataset_id: number; source_x?: number; source_y?: number; aperture_radius?: number }) =>
-      apiFetch<{ dataset_id: number; n_points: number; points: Array<Record<string, unknown>>; mag_mean?: number; mag_std?: number; mag_range?: number }>("/lightcurve/generate", {
+    generate: (data: {
+      dataset_id: number;
+      source_x?: number;
+      source_y?: number;
+      aperture_radius?: number;
+    }) =>
+      apiFetch<{
+        dataset_id: number;
+        n_points: number;
+        points: Array<Record<string, unknown>>;
+        mag_mean?: number;
+        mag_std?: number;
+        mag_range?: number;
+      }>("/lightcurve/generate", {
         method: "POST",
         body: JSON.stringify(data),
       }),
 
-    period: (data: { dataset_id: number; min_period?: number; max_period?: number }) =>
+    period: (data: {
+      dataset_id: number;
+      min_period?: number;
+      max_period?: number;
+    }) =>
       apiFetch<Record<string, unknown>>("/lightcurve/period", {
         method: "POST",
         body: JSON.stringify(data),
@@ -324,13 +423,26 @@ export const api = {
   // Astrometry (enhanced with astrokit catalog matching)
   astrometry: {
     solve: (data: { dataset_id: number; frame_index?: number }) =>
-      apiFetch<{ status: string; wcs_header?: Record<string, unknown>; pixel_scale_arcsec?: number; corners?: Record<string, unknown> }>("/astrometry/solve", {
+      apiFetch<{
+        status: string;
+        wcs_header?: Record<string, unknown>;
+        pixel_scale_arcsec?: number;
+        corners?: Record<string, unknown>;
+      }>("/astrometry/solve", {
         method: "POST",
         body: JSON.stringify(data),
       }),
 
-    catalogMatch: (data: { dataset_id: number; catalog?: string; radius_arcsec?: number }) =>
-      apiFetch<{ n_sources: number; n_matched: number; results: Array<Record<string, unknown>> }>("/astrometry/catalog", {
+    catalogMatch: (data: {
+      dataset_id: number;
+      catalog?: string;
+      radius_arcsec?: number;
+    }) =>
+      apiFetch<{
+        n_sources: number;
+        n_matched: number;
+        results: Array<Record<string, unknown>>;
+      }>("/astrometry/catalog", {
         method: "POST",
         body: JSON.stringify(data),
       }),

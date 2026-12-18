@@ -36,7 +36,9 @@ async def chat(
 
     # Generate response via LLM
     try:
-        response_text = await _generate_response(body.message, session_id, body.context, body.provider)
+        response_text = await _generate_response(
+            body.message, session_id, body.context, body.provider
+        )
     except Exception as e:
         logger.error(f"LLM error: {e}")
         response_text = (
@@ -83,7 +85,7 @@ async def explain_candidate(
             "motion_speed": candidate.motion_speed,
             "motion_angle": candidate.motion_angle,
             "classification": candidate.classification,
-        }
+        },
     }
 
     prompt = (
@@ -110,11 +112,28 @@ async def generate_report(
     session: AsyncSession = Depends(get_session),
 ):
     """Generate an observation report."""
-    # TODO: Implement full report generation with LLM
-    return {
-        "status": "pending",
-        "message": "Report generation not yet implemented",
-    }
+    from app.db.models import Candidate, Dataset
+
+    if body.format != "markdown":
+        raise HTTPException(422, "Only Markdown is supported here")
+    if not await session.get(Dataset, body.dataset_id):
+        raise HTTPException(404, "Dataset not found")
+    query = select(Candidate).where(Candidate.dataset_id == body.dataset_id)
+    if body.candidate_ids is not None:
+        query = query.where(Candidate.id.in_(body.candidate_ids))
+    rows = (await session.scalars(query.order_by(Candidate.id))).all()
+    lines = [
+        f"# Dataset {body.dataset_id} observation log",
+        f"{len(rows)} detections. Scores are heuristic.",
+        "",
+        "|ID|Frame ID|RA|Dec|SNR|Score|Review|",
+        "|---|---|---|---|---|---|---|",
+    ]
+    lines.extend(
+        f"|{c.id}|{c.frame_id}|{c.ra}|{c.dec}|{c.snr}|{c.confidence_score}|{c.classification}|"
+        for c in rows
+    )
+    return {"status": "completed", "report": "\n".join(lines)}
 
 
 @router.get("/history")
@@ -152,22 +171,28 @@ async def _generate_response(
 
     try:
         if active_provider == "gemini":
-            if not settings.llm_gemini_api_key: return "Gemini API key missing."
+            if not settings.llm_gemini_api_key:
+                return "Gemini API key missing."
             return await _call_gemini(message, context)
         elif active_provider == "openai":
-            if not settings.llm_openai_api_key: return "OpenAI API key missing."
+            if not settings.llm_openai_api_key:
+                return "OpenAI API key missing."
             return await _call_openai(message, context)
         elif active_provider == "anthropic":
-            if not settings.llm_anthropic_api_key: return "Anthropic API key missing."
+            if not settings.llm_anthropic_api_key:
+                return "Anthropic API key missing."
             return await _call_anthropic(message, context)
         elif active_provider == "openrouter":
-            if not settings.llm_openrouter_api_key: return "OpenRouter API key missing."
+            if not settings.llm_openrouter_api_key:
+                return "OpenRouter API key missing."
             return await _call_openrouter(message, context)
         elif active_provider == "deepseek":
-            if not settings.llm_deepseek_api_key: return "DeepSeek API key missing."
+            if not settings.llm_deepseek_api_key:
+                return "DeepSeek API key missing."
             return await _call_deepseek(message, context)
         elif active_provider == "grok":
-            if not settings.llm_grok_api_key: return "Grok API key missing."
+            if not settings.llm_grok_api_key:
+                return "Grok API key missing."
             return await _call_grok(message, context)
         else:
             return f"Unknown LLM provider: {active_provider}"

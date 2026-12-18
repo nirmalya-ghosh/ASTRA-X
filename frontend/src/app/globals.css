@@ -175,3 +175,39 @@ body {
   stroke-dasharray: 100;
   animation: dash 2s linear infinite;
 }
+
+/* Observation and review workspaces */
+.glass-card, .glass-prominent {
+  background: linear-gradient(125deg, #10171d, #0a0e13 72%);
+  border: 1px solid #24303a;
+  border-radius: 14px;
+  min-width: 0;
+}
+main h1 { letter-spacing: -.035em; }
+main .glass-card h2 { font-size: 1.2rem; font-weight: 600; }
+main .glass-card h3 { font-weight: 550; margin-bottom: .6rem; }
+main .glass-card p, main dt { color: #aabcc9; }
+main .glass-card dt + dd { font-variant-numeric: tabular-nums; }
+main dl.glass-card > div { border-bottom: 1px solid #ffffff0d; }
+main .glass-card :is(select,textarea,input:not([type=checkbox],[type=range])), main > form input, main > div > select {
+  padding: .5rem .7rem;
+  background: #080d12;
+  border: 1px solid #32424e;
+  color: #eaf4ff;
+  border-radius: .4rem;
+}
+main :is(input,progress) { accent-color: #35ddc4; }
+main :is(button,summary,select) { cursor: pointer; }
+main button:disabled { cursor: default; opacity:.5; }
+main button:not(:disabled):hover, main a:hover { text-decoration: underline; }
+main progress { height: .5rem; border-radius: .5rem; overflow: hidden; }
+main progress::-webkit-progress-bar { background: #25333f; }
+main progress::-webkit-progress-value { background: #35ddc4; }
+main :is(summary,output) { color:#9eb1be; font-size:.85rem; }
+main table thead { color:#b4c3cd; background:#141f27; }
+main table tbody tr:hover { background:#ffffff08; }
+main table tbody tr:last-child { background:#2dd4bf0a; }
+main .glass-card pre { max-height: 24rem; padding: .75rem; background:#070b0f; }
+nav[aria-label=Observatory] { background:#080c10; color:#bbc8d2; }
+nav[aria-label=Observatory] a[aria-current=page] { color:#5eead4; }
+section:fullscreen > div:first-child {height:100vh}

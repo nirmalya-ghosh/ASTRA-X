@@ -1,77 +1,131 @@
 "use client";
 import { AppShell } from "@/components/layout/AppShell";
-import { motion } from "framer-motion";
-import { Rocket, CheckCircle2, Clock, Layers } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, getApiUrl, type TaskStatus } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 
-export default function MissionControlPage() {
-  const { data: tasks = [] } = useQuery({
-    queryKey: ["tasks"],
+export default function MissionControl() {
+  const replay = useMutation({ mutationFn: api.detection.replay });
+  const [selected, compare] = useState<number[]>([]);
+  const cache = useQueryClient();
+  const [live, connect] = useState(false);
+  const [resources, update] = useState({ cpu: 0, ram: 0 });
+  const { data: tasks = [], isError } = useQuery({
+    queryKey: ["mission"],
     queryFn: () => api.tasks.list(),
-    refetchInterval: 5000, // poll every 5s
+    refetchInterval: live ? false : 5000,
   });
-
-  const activeCount = tasks.filter(t => t.status === "processing").length;
-  const completedCount = tasks.filter(t => t.status === "completed").length;
-  const queuedCount = tasks.filter(t => t.status === "queued").length;
-
+  useEffect(() => {
+    const stream = new EventSource(getApiUrl() + "/tasks/events", {
+      withCredentials: true,
+    });
+    stream.onmessage = (e) => {
+      const event = JSON.parse(e.data);
+      cache.setQueryData<TaskStatus[]>(["mission"], event.tasks);
+      update(event.resources);
+      connect(true);
+    };
+    stream.onerror = () => connect(false);
+    return () => stream.close();
+  }, [cache]);
   return (
     <AppShell>
-      <div className="max-w-7xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-space-100">Mission Control</h1>
-          <p className="text-sm text-space-500 mt-1">Pipeline orchestration, task queue, and system monitoring</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[
-            { icon: Layers, label: "Active Tasks", value: activeCount, color: "text-neon-400" },
-            { icon: CheckCircle2, label: "Completed", value: completedCount, color: "text-emerald-glow" },
-            { icon: Clock, label: "Queued", value: queuedCount, color: "text-amber-glow" },
-          ].map(({ icon: Icon, label, value, color }) => (
-            <motion.div key={label} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass-card p-5">
-              <div className="flex items-center gap-3">
-                <Icon className={`w-5 h-5 ${color}`} />
-                <div>
-                  <p className={`text-2xl font-bold ${color}`}>{value}</p>
-                  <p className="text-xs text-space-500">{label}</p>
-                </div>
-              </div>
-            </motion.div>
+      <main className="max-w-5xl mx-auto space-y-6">
+        <h1 className="text-3xl font-bold">Mission Control</h1>
+        <p>
+          {live
+            ? "Live · CPU " +
+              resources.cpu +
+              "% · System memory " +
+              resources.ram +
+              "%"
+            : isError
+              ? "API unavailable"
+              : "Polling every 5 seconds"}
+        </p>
+        <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {["pending", "running", "completed", "failed"].map((s) => (
+            <div key={s} className="glass-card p-4 capitalize">
+              {s}
+              <strong className="text-2xl block">
+                {tasks.filter((t) => t.status === s).length}
+              </strong>
+            </div>
           ))}
-        </div>
-
-        {tasks.length === 0 ? (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card p-12 text-center">
-            <Rocket className="w-12 h-12 text-space-700 mx-auto mb-4" />
-            <h3 className="text-base font-medium text-space-300 mb-2">No active missions</h3>
-            <p className="text-sm text-space-500 max-w-md mx-auto">
-              Start a detection or processing pipeline to see tasks here. Mission Control provides real-time monitoring of all background operations.
-            </p>
-          </motion.div>
-        ) : (
-          <div className="space-y-3">
-            {tasks.map(task => (
-              <motion.div key={task.id} className="glass-card p-4 flex items-center gap-4">
-                <div className="flex-1">
-                  <h4 className="text-sm font-medium text-space-100">{task.task_type.toUpperCase()}</h4>
-                  <p className="text-xs text-space-500 mt-1">{task.message || "Running..."}</p>
-                  <div className="w-full bg-space-800 rounded-full h-1.5 mt-2">
-                    <div 
-                      className={`h-1.5 rounded-full ${task.status === "completed" ? "bg-emerald-glow" : task.status === "error" ? "bg-rose-glow" : "bg-neon-500"}`}
-                      style={{ width: `${task.progress}%` }}
-                    />
-                  </div>
-                </div>
-                <span className={`text-xs font-mono ${task.status === "completed" ? "text-emerald-glow" : task.status === "error" ? "text-rose-glow" : "text-neon-400"}`}>
-                  {task.status} ({Math.round(task.progress)}%)
-                </span>
-              </motion.div>
-            ))}
-          </div>
+        </section>
+        <p>
+          Latest 20 tasks ·{" "}
+          <Link className="text-cyan-300" href="/detection">
+            Start detection
+          </Link>
+        </p>
+        {replay.isError && <p>Replay unavailable. Check the input files.</p>}
+        {replay.data && <p>Replay queued as #{replay.data.id}</p>}
+        {selected.length === 2 && (
+          <section className="grid md:grid-cols-2 gap-3">
+            {tasks
+              .filter((t) => selected.includes(t.id))
+              .map((t) => (
+                <pre className="overflow-auto glass-card p-3" key={t.id}>
+                  {JSON.stringify(t.result_json, null, 2)}
+                </pre>
+              ))}
+          </section>
         )}
-      </div>
+        {tasks.map((t) => (
+          <article className="glass-card p-5 space-y-2" key={t.id}>
+            <h2 className="font-semibold">
+              #{t.id} {t.task_type} · {t.status} ·{" "}
+              {Math.round(t.progress * 100)}%
+            </h2>
+            <progress className="w-full" value={t.progress} max={1} />
+            <p>{t.error_message || t.message}</p>
+            {!!t.result_json?.manifest && (
+              <div className="flex gap-6">
+                <Link href={"/candidates?run=" + t.id}>Inspect results</Link>
+                <button
+                  disabled={replay.isPending}
+                  onClick={() => replay.mutate(t.id)}
+                >
+                  Replay with current engine
+                </button>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(t.id)}
+                    onChange={(e) =>
+                      compare(
+                        e.target.checked
+                          ? [...selected.slice(-1), t.id]
+                          : selected.filter((id) => id !== t.id),
+                      )
+                    }
+                  />{" "}
+                  Compare two runs
+                </label>
+              </div>
+            )}
+            {t.result_json && (
+              <details>
+                <summary>Results and run parameters</summary>
+                <pre className="overflow-auto">
+                  {JSON.stringify(t.result_json, null, 2)}
+                </pre>
+                <a
+                  download={"run-" + t.id + ".json"}
+                  href={
+                    "data:application/json;charset=utf-8," +
+                    encodeURIComponent(JSON.stringify(t.result_json))
+                  }
+                >
+                  Download JSON
+                </a>
+              </details>
+            )}
+          </article>
+        ))}
+      </main>
     </AppShell>
   );
 }

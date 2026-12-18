@@ -140,10 +140,10 @@ class ProcessingRequest(BaseModel):
 
 class DetectionRequest(BaseModel):
     dataset_id: int
-    fwhm: float = 3.0
-    threshold_sigma: float = 5.0
-    motion_threshold: float = 2.0
-    min_persistence: int = 2
+    fwhm: float = Field(3.0, gt=0,le=100)
+    threshold_sigma: float = Field(5.0,gt=0,le=100)
+    motion_threshold: float = Field(2.0, ge=0)
+    min_persistence: int = Field(2, ge=2)
     enable_motion_detection: bool = True
     enable_false_positive_filter: bool = True
 

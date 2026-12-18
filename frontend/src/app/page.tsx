@@ -94,21 +94,21 @@ export default function DashboardPage() {
                 AstraX AI research console
               </div>
               <h1 className="text-3xl sm:text-5xl font-semibold tracking-tight text-[#ededed] max-w-2xl">
-                Asteroid detection, source masks, and photometry in one working web lab.
+                Follow a moving source across the night sky.
               </h1>
               <p className="text-[#a1a1aa] text-sm sm:text-base mt-4 max-w-2xl leading-6">
-                Built from this app&apos;s FastAPI/Next stack with lightweight ideas adapted from Astro R-CNN and astrokit, without shipping their notebooks, vendor assets, or heavy model weights.
+                Try six simulated telescope exposures. Watch the detector link a moving source, inspect its brightness, and record your review.
               </p>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 mt-8">
-              <Link href="/pipeline" className="vercel-button-primary px-4 py-2.5 text-sm inline-flex items-center justify-center gap-2">
+              <Link href="/detection" className="vercel-button-primary px-4 py-2.5 text-sm inline-flex items-center justify-center gap-2">
                 <Play className="w-4 h-4" />
-                Start Analysis
+                Try the detector
               </Link>
-              <Link href="/segmentation" className="vercel-button-secondary px-4 py-2.5 text-sm inline-flex items-center justify-center gap-2">
+              <Link href="/benchmarks" className="vercel-button-secondary px-4 py-2.5 text-sm inline-flex items-center justify-center gap-2">
                 <Layers className="w-4 h-4" />
-                Open Segmentation
+                See measured results
               </Link>
             </div>
           </div>

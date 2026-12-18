@@ -1,0 +1,10 @@
+.git
+.venv
+.tools
+.uv.zip
+outputs
+frontend
+**/__pycache__
+**/.env*
+**/data
+**/*.db

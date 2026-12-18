@@ -25,7 +25,7 @@ export default function PipelineWizard() {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { ...init, signal: controller.signal });
+      const res = await fetch(url, { credentials:"include", ...init, signal: controller.signal });
       if (!res.ok) {
         const errText = await res.text();
         throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
@@ -220,7 +220,7 @@ export default function PipelineWizard() {
       formData.append("file", files[0]);
       
       const uploadRes = await fetch(`${apiUrl}/datasets`, {
-        method: "POST",
+        credentials:"include",method: "POST",
         body: formData,
       });
       
@@ -241,7 +241,7 @@ export default function PipelineWizard() {
       setProgress(40);
       
       const detectionRes = await fetch(`${apiUrl}/detection/run`, {
-        method: "POST",
+        credentials:"include",method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           dataset_id: dataset.id,

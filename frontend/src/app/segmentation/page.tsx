@@ -38,7 +38,7 @@ export default function SegmentationPage() {
       const res = await fetch(
         `${(await import("@/lib/api")).getApiUrl()}/detection/segmentation`,
         {
-          method: "POST",
+          credentials:"include",method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             dataset_id: parseInt(datasetId),

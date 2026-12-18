@@ -29,3 +29,12 @@ backend/data/
 # OS
 .DS_Store
 Thumbs.db
+
+/.tools/
+/.uv.zip
+/.venv/
+/outputs/
+
+/frontend/test-results/
+/frontend/playwright-report/
+*.db

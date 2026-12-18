@@ -133,24 +133,20 @@ def query_mpc(ra: float, dec: float, time: datetime, radius_arcsec: float = 30.0
         matches = []
         for row in result:
             matches.append({
-                "name": row['Name'],
-                "number": row['Number'] if 'Number' in row.columns else None,
-                "type": row['Type'] if 'Type' in row.columns else "Asteroid",
+                "name": str(row['Name']),
+                "number": str(row['Number']) if 'Number' in row.colnames else None,
+                "type": str(row['Type']) if 'Type' in row.colnames else "Asteroid",
                 "ra": float(row['RA']),
                 "dec": float(row['DEC']),
-                "vmag": float(row['V']) if 'V' in row.columns and not np.ma.is_masked(row['V']) else None,
-                "distance_arcsec": float(row['centerdist']) if 'centerdist' in row.columns else None,
+                "vmag": float(row['V']) if 'V' in row.colnames and not np.ma.is_masked(row['V']) else None,
+                "distance_arcsec": float(row['centerdist']) if 'centerdist' in row.colnames else None,
                 "source": "IMCCE SkyBoT / MPC"
             })
             
         return matches
 
-    except ImportError:
-        logger.warning("astroquery is not installed. Cannot verify known objects.")
-        return []
-    except Exception as e:
-        logger.error(f"Failed to query MPC/Skybot: {e}")
-        return []
+    except Exception as exc:
+        raise RuntimeError("SkyBoT unavailable") from exc
 
 def query_jpl_horizons(object_name: str, time: datetime, location: str = '500') -> Optional[Dict[str, Any]]:
     """
@@ -172,7 +168,7 @@ def query_jpl_horizons(object_name: str, time: datetime, location: str = '500') 
         return {
             "ra": float(row['RA']),
             "dec": float(row['DEC']),
-            "vmag": float(row['V']) if 'V' in row.columns else None,
+            "vmag": float(row['V']) if 'V' in row.colnames else None,
             "delta": float(row['delta']), # Distance from Earth in AU
             "r": float(row['r']), # Distance from Sun in AU
             "source": "JPL Horizons"
@@ -192,7 +188,10 @@ def verify_candidate(ra: float, dec: float, time: datetime, radius_arcsec: float
     if ra is None or dec is None or time is None:
         return {"status": "unverifiable", "reason": "Missing RA/DEC/Time"}
         
-    matches = query_mpc(ra, dec, time, radius_arcsec)
+    try:
+        matches = query_mpc(ra, dec, time, radius_arcsec)
+    except RuntimeError:
+        return {"status":"unavailable","reason":"SkyBoT request failed"}
     
     if not matches:
         return {
@@ -201,25 +200,6 @@ def verify_candidate(ra: float, dec: float, time: datetime, radius_arcsec: float
             "matches": []
         }
         
-    # Sort by distance
-    matches.sort(key=lambda x: x.get('distance_arcsec', 999))
-    best_match = matches[0]
-    
-    # If the distance is very close (e.g., < 5 arcsec), we consider it confirmed
-    if best_match.get('distance_arcsec', 999) < 10.0:
-        return {
-            "status": "known_object",
-            "object_name": best_match['name'],
-            "distance_arcsec": best_match['distance_arcsec'],
-            "vmag": best_match['vmag'],
-            "matches": matches,
-            "reason": f"Matches known object {best_match['name']} ({best_match['distance_arcsec']:.2f}\" away)"
-        }
-    else:
-        return {
-            "status": "possible_match",
-            "object_name": best_match['name'],
-            "distance_arcsec": best_match['distance_arcsec'],
-            "matches": matches,
-            "reason": f"Near known object {best_match['name']}, but distance is {best_match['distance_arcsec']:.2f}\""
-        }
+    matches.sort(key=lambda x:x.get("distance_arcsec") if x.get("distance_arcsec") is not None else float("inf"))
+    best=matches[0]
+    return dict(status="possible_match",object_name=str(best["name"]),distance_arcsec=best["distance_arcsec"],matches=matches,reason="Geocentric positional match only. Requires independent confirmation.")

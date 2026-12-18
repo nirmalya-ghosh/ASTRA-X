@@ -54,7 +54,7 @@ export default function DatasetResultsPage({ params }: { params: Promise<{ id: s
 
   const fetchCandidates = useCallback(async () => {
     try {
-      const candRes = await fetch(`${apiUrl}/candidates?dataset_id=${datasetId}&limit=100&sort_by=confidence_score&sort_desc=true`);
+      const candRes = await fetch(`${apiUrl}/candidates?dataset_id=${datasetId}&page_size=100&sort_by=confidence_score&sort_order=desc`,{credentials:"include"});
       if (candRes.ok) {
         const candData = await candRes.json();
         setCandidates(candData.candidates || []);
@@ -67,7 +67,7 @@ export default function DatasetResultsPage({ params }: { params: Promise<{ id: s
   const pollTask = useCallback(async (taskId: number) => {
     for (let i = 0; i < 600; i++) {
       try {
-        const res = await fetch(`${apiUrl}/tasks/${taskId}`);
+        const res = await fetch(`${apiUrl}/tasks/${taskId}`,{credentials:"include"});
         if (!res.ok) break;
         const task = await res.json();
         setTaskProgress(Math.round((task.progress || 0) * 100));
@@ -87,7 +87,7 @@ export default function DatasetResultsPage({ params }: { params: Promise<{ id: s
     async function fetchData() {
       try {
         // Fetch dataset name
-        const dsRes = await fetch(`${apiUrl}/datasets/${datasetId}`);
+        const dsRes = await fetch(`${apiUrl}/datasets/${datasetId}`,{credentials:"include"});
         if (dsRes.ok) {
           const dsData = await dsRes.json();
           if (dsData.name) setDatasetName(dsData.name);
@@ -95,7 +95,7 @@ export default function DatasetResultsPage({ params }: { params: Promise<{ id: s
 
         // Check if any tasks are still running for this dataset
         try {
-          const tasksRes = await fetch(`${apiUrl}/tasks?dataset_id=${datasetId}&status=running`);
+          const tasksRes = await fetch(`${apiUrl}/tasks?dataset_id=${datasetId}&status=running`,{credentials:"include"});
           if (tasksRes.ok) {
             const tasksData = await tasksRes.json();
             const tasks = tasksData.tasks || tasksData || [];
@@ -337,7 +337,7 @@ export default function DatasetResultsPage({ params }: { params: Promise<{ id: s
                             onClick={async (e) => {
                               e.preventDefault();
                               try {
-                                const res = await fetch(`${apiUrl}/candidates/${candidate.id}/classify-ai`, { method: 'POST' });
+                                const res = await fetch(`${apiUrl}/candidates/${candidate.id}/classify-ai`, { credentials:'include', method: 'POST' });
                                 if (res.ok) {
                                   const updated = await res.json();
                                   setCandidates(prev => prev.map(c => c.id === updated.id ? updated : c));

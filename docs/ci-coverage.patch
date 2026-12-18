@@ -1,0 +1,16 @@
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+index d10efc4..d2eae17 100644
+--- a/.github/workflows/main.yml
++++ b/.github/workflows/main.yml
+@@ -55,8 +55,9 @@ jobs:
+         run: pip install pytest pytest-cov
+         
+       - name: Run Pytest
+-        working-directory: ./engine
+-        run: pytest tests/ -v
++        env:
++          PYTHONPATH: backend
++        run: python -m pytest engine/tests tests/integration -v --cov=astrax_engine --cov=app
+ 
+   docker-verify:
+     runs-on: ubuntu-latest

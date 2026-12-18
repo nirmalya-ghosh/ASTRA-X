@@ -20,8 +20,11 @@ router = APIRouter()
 async def list_candidates(
     dataset_id: Optional[int] = None,
     classification: Optional[str] = None,
+    run_id: Optional[int] = None,
     min_confidence: Optional[float] = None,
-    sort_by: str = Query("confidence_score", pattern="^(confidence_score|created_at|snr|magnitude)$"),
+    sort_by: str = Query(
+        "confidence_score", pattern="^(confidence_score|created_at|snr|magnitude)$"
+    ),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
@@ -31,6 +34,10 @@ async def list_candidates(
     query = select(Candidate)
     count_query = select(func.count(Candidate.id))
 
+    if run_id is not None:
+        criterion = Candidate.metadata_json["run_id"].as_integer() == run_id
+        query = query.where(criterion)
+        count_query = count_query.where(criterion)
     if dataset_id:
         query = query.where(Candidate.dataset_id == dataset_id)
         count_query = count_query.where(Candidate.dataset_id == dataset_id)
@@ -43,7 +50,9 @@ async def list_candidates(
 
     # Sorting
     sort_col = getattr(Candidate, sort_by)
-    query = query.order_by(sort_col.desc() if sort_order == "desc" else sort_col.asc())
+    query = query.order_by(
+        sort_col.desc() if sort_order == "desc" else sort_col.asc(), Candidate.id
+    )
 
     total = (await session.execute(count_query)).scalar() or 0
     offset = (page - 1) * page_size
@@ -107,6 +116,7 @@ async def bulk_review(
 
     return {"updated": updated}
 
+
 @router.post("/{candidate_id}/classify-ai", response_model=CandidateResponse)
 async def ai_classify_candidate(
     candidate_id: int,
@@ -115,7 +125,7 @@ async def ai_classify_candidate(
     """Use AI to analyze and classify a candidate based on its metrics."""
     from app.config import settings
     from openai import AsyncOpenAI
-    
+
     candidate = await session.get(Candidate, candidate_id)
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
@@ -143,16 +153,19 @@ async def ai_classify_candidate(
         model = "grok-beta"
 
     if not api_key:
-        raise HTTPException(status_code=500, detail="No LLM API key configured. Add keys in Settings or environment variables.")
+        raise HTTPException(
+            status_code=500,
+            detail="No LLM API key configured. Add keys in Settings or environment variables.",
+        )
 
     client = AsyncOpenAI(base_url=base_url, api_key=api_key)
-    
+
     prompt = f"""
     You are an expert astronomical AI classifier. Analyze the following candidate detection metrics and classify it as either 'confirmed' (likely real asteroid/object) or 'rejected' (likely artifact/noise).
     
     Metrics:
     - Confidence Score: {candidate.confidence_score}
-    - Motion Speed (px/hr): {candidate.motion_speed}
+    - Motion Speed (px/frame): {candidate.motion_speed}
     - Flux: {candidate.flux}
     - SNR: {candidate.snr}
     - Detection Method: {candidate.detection_method}
@@ -160,13 +173,14 @@ async def ai_classify_candidate(
     
     Respond ONLY with a JSON object in this format: {{"classification": "confirmed" | "rejected", "notes": "brief reason why"}}
     """
-    
+
     try:
         response = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
         )
         import json
+
         content = response.choices[0].message.content
         # Try to parse JSON from the response
         try:
@@ -174,19 +188,68 @@ async def ai_classify_candidate(
         except json.JSONDecodeError:
             # Try to extract JSON from markdown code block
             import re
-            match = re.search(r'\{[^}]+\}', content)
+
+            match = re.search(r"\{[^}]+\}", content)
             if match:
                 result = json.loads(match.group())
             else:
                 result = {"classification": "flagged", "notes": content[:200]}
-        
-        candidate.classification = result.get("classification", "flagged")
-        candidate.notes = f"AI Analysis ({model}): {result.get('notes', 'No reason provided.')}"
-        candidate.reviewed_at = datetime.utcnow()
+
+        candidate.metadata_json = {
+            **(candidate.metadata_json or {}),
+            "ai_suggestion": dict(
+                model=model,
+                suggestion=str(result.get("classification", "flagged")),
+                reason=str(result.get("notes", ""))[:2000],
+            ),
+        }
         await session.commit()
-        
+
         return candidate
     except Exception as e:
         logger.error(f"AI Classification failed: {e}")
-        raise HTTPException(status_code=500, detail=f"AI Classification failed: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail=f"AI Classification failed: {str(e)}"
+        )
 
+
+@router.post("/{candidate_id}/verify", response_model=CandidateResponse)
+async def verify(candidate_id: int, session: AsyncSession = Depends(get_session)):
+    import asyncio
+    from app.db.models import Frame
+    from astrax_engine.analysis.verification import verify_candidate
+
+    candidate = await get_candidate(candidate_id, session)
+    frame = await session.get(Frame, candidate.frame_id)
+    if candidate.ra is None or candidate.dec is None or not frame.date_obs:
+        raise HTTPException(422, "Celestial WCS and observation time required")
+    result = await asyncio.to_thread(
+        verify_candidate, candidate.ra, candidate.dec, frame.date_obs
+    )
+    candidate.metadata_json = {**(candidate.metadata_json or {}), "skybot": result}
+    await session.commit()
+    return candidate
+
+
+@router.get("/{candidate_id}/track")
+async def track(candidate_id: int, session: AsyncSession = Depends(get_session)):
+    from app.db.models import Frame
+
+    row = await get_candidate(candidate_id, session)
+    meta = row.metadata_json or {}
+    if not meta.get("track_id") or not meta.get("run_id"):
+        return []
+    query = (
+        select(Candidate, Frame)
+        .join(Frame, Candidate.frame_id == Frame.id)
+        .where(
+            Candidate.dataset_id == row.dataset_id,
+            Candidate.metadata_json["run_id"].as_integer() == meta["run_id"],
+            Candidate.metadata_json["track_id"].as_integer() == meta["track_id"],
+        )
+        .order_by(Frame.frame_index)
+    )
+    return [
+        dict(id=c.id, frame=f.frame_index, flux=c.flux, time=f.date_obs)
+        for c, f in await session.execute(query)
+    ]

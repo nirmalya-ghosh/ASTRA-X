@@ -22,6 +22,10 @@ class DetectionMetrics:
     accuracy: float
     match_radius_px: float
 
+    @property
+    def jaccard(self):
+        return self.accuracy  # compatibility alias
+
 
 def evaluate_detections(
     detections: Iterable[dict],
@@ -32,7 +36,7 @@ def evaluate_detections(
     """
     Compare detected positions to labeled ground-truth positions.
 
-    ``accuracy`` is reported as TP / (TP + FP + FN), which is stricter and more
+    ``accuracy`` is the Jaccard score TP / (TP + FP + FN), which is stricter and more
     useful for sparse object-detection problems than image-wide pixel accuracy.
     """
     detected_points = np.asarray(
@@ -57,7 +61,7 @@ def evaluate_detections(
         from scipy.optimize import linear_sum_assignment
 
         distances = np.linalg.norm(detected_points[:, None, :] - truth_points[None, :, :], axis=2)
-        rows, cols = linear_sum_assignment(distances)
+        rows, cols = linear_sum_assignment(np.where(distances <= match_radius_px, distances, (min(distances.shape)+1)*(match_radius_px+1)))
         matches = [(row, col) for row, col in zip(rows, cols) if distances[row, col] <= match_radius_px]
         true_positives = len(matches)
     except ImportError:

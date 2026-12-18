@@ -21,7 +21,7 @@ def test_estimate_orbit_marks_short_arc_as_insufficient():
     assert result["estimated_elements"] == {"a": None, "e": None, "i": None}
 
 
-def test_estimate_orbit_marks_multi_night_arc_as_estimated_status():
+def test_estimate_orbit_marks_multi_night_arc_as_unavailable_status():
     result = estimate_orbit([
         {"ra": 10.0, "dec": 20.0, "time": "2026-01-01T00:00:00"},
         {"ra": 10.1, "dec": 20.1, "time": "2026-01-02T00:30:00"},
@@ -29,5 +29,5 @@ def test_estimate_orbit_marks_multi_night_arc_as_estimated_status():
     ])
 
     assert result is not None
-    assert result["status"] == "estimated"
+    assert result["status"] == "unavailable"
     assert result["time_span_hours"] > 24

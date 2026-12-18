@@ -1,112 +1,209 @@
-import React, { useRef, useState } from 'react';
-import { ZoomIn, ZoomOut, Maximize, SlidersHorizontal } from 'lucide-react';
+"use client";
+import { useEffect, useRef, useState } from "react";
+import * as T from "three";
 
-interface WebGLFitsViewerProps {
+type Props = {
   imageUrl: string;
   className?: string;
   alt?: string;
-}
-
-export function WebGLFitsViewer({ imageUrl, className = "", alt = "FITS Preview" }: WebGLFitsViewerProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  
-  // Contrast / Z-scale simulation
-  const [contrast, setContrast] = useState(100);
-  const [brightness, setBrightness] = useState(100);
-
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const zoomFactor = -e.deltaY * 0.001;
-    setScale(prev => Math.min(Math.max(0.5, prev + zoomFactor), 10));
-  };
-
-  const handleMouseDown = (e: React.MouseEvent) => {
-    setIsDragging(true);
-    setDragStart({ x: e.clientX - position.x, y: e.clientY - position.y });
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (isDragging) {
-      setPosition({
-        x: e.clientX - dragStart.x,
-        y: e.clientY - dragStart.y
+  x?: number;
+  y?: number;
+};
+type Plane = {
+  pixels: Float32Array;
+  width: number;
+  height: number;
+  url: string;
+};
+export function WebGLFitsViewer({
+  imageUrl,
+  className,
+  alt = "FITS image",
+  x = -100,
+  y = -100,
+}: Props) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [plane, setPlane] = useState<Plane>();
+  const [error, fail] = useState("");
+  const [contrast, adjust] = useState(1);
+  const [offset, shift] = useState(0);
+  const [stretch, choose] = useState("linear");
+  const [zoom, scale] = useState(1);
+  const [pixel, inspect] = useState("");
+  const draw = useRef<((a: number, b: number, c: string) => void) | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    const url = new URL(imageUrl, location.href);
+    url.searchParams.set("raw", "true");
+    fetch(url, { credentials: "include", signal: abort.signal })
+      .then(async (r) => {
+        if (!r.ok) throw Error("Frame unavailable");
+        const data = await r.arrayBuffer();
+        const [width, height, lo, hi] = new Float32Array(data, 0, 4);
+        const pixels = new Float32Array(data, 16);
+        if (pixels.length !== width * height)
+          throw Error("Invalid frame dimensions");
+        if (abort.signal.aborted) return;
+        const renderer = new T.WebGLRenderer({
+          canvas: canvas.current!,
+          preserveDrawingBuffer: true,
+        });
+        if (Math.max(width, height) > renderer.capabilities.maxTextureSize) {
+          renderer.dispose();
+          throw Error("Frame exceeds GPU limits");
+        }
+        renderer.setSize(width, height, false);
+        const texture = new T.DataTexture(
+          pixels,
+          width,
+          height,
+          T.RedFormat,
+          T.FloatType,
+        );
+        texture.needsUpdate = true;
+        const uniforms = {
+          image: { value: texture },
+          lo: { value: lo },
+          span: { value: Math.max(hi - lo, 1e-8) },
+          gain: { value: 1 },
+          bias: { value: 0 },
+          mode: { value: 0 },
+          marker: { value: new T.Vector2(x + 0.5, y + 0.5) },
+          size: { value: new T.Vector2(width, height) },
+        };
+        const material = new T.ShaderMaterial({
+          uniforms,
+          vertexShader:
+            "varying vec2 p; void main(){p=vec2(uv.x,1.-uv.y);gl_Position=vec4(position.xy,0.,1.);}",
+          fragmentShader: `
+ varying vec2 p;uniform sampler2D image;uniform float lo,span,gain,bias,mode;uniform vec2 marker,size;
+ void main(){
+ float v=clamp(((texture2D(image,p).r-lo)/span-.5)*gain+.5+bias,0.,1.);
+ if(mode==1.) v=log(1.+50.*v)/log(51.);
+ if(mode==2.) v=asinh(15.*v)/asinh(15.);
+ float d=length(p*size-marker);
+ gl_FragColor=vec4(abs(d-8.)<1.?vec3(.12,1.,.85):vec3(v),1.);
+ }`,
+        });
+        const geometry = new T.PlaneGeometry(2, 2);
+        const scene = new T.Scene();
+        scene.add(new T.Mesh(geometry, material));
+        const camera = new T.Camera();
+        draw.current = (a, b, c) => {
+          uniforms.gain.value = a;
+          uniforms.bias.value = b;
+          uniforms.mode.value = ["linear", "log", "asinh"].indexOf(c);
+          renderer.render(scene, camera);
+        };
+        abort.signal.addEventListener("abort", () => {
+          draw.current = null;
+          geometry.dispose();
+          material.dispose();
+          texture.dispose();
+          renderer.dispose();
+        });
+        fail("");
+        setPlane({ pixels, width, height, url: imageUrl });
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) fail(imageUrl);
       });
-    }
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  const resetView = () => {
-    setScale(1);
-    setPosition({ x: 0, y: 0 });
-    setContrast(100);
-    setBrightness(100);
-  };
-
+    return () => abort.abort();
+  }, [imageUrl, x, y]);
+  useEffect(() => {
+    draw.current?.(contrast, offset, stretch);
+  }, [contrast, offset, stretch, plane]);
   return (
-    <div className={`relative overflow-hidden bg-space-950 flex items-center justify-center ${className}`} ref={containerRef}>
-      {/* Viewer controls overlay */}
-      <div className="absolute top-4 left-4 z-10 flex flex-col gap-2 bg-space-900/80 p-2 rounded-lg backdrop-blur border border-space-700/50">
-        <button onClick={() => setScale(s => Math.min(s + 0.2, 10))} className="p-1.5 hover:bg-space-700 rounded text-space-300 hover:text-white transition-colors">
-          <ZoomIn className="w-4 h-4" />
+    <div className={"flex flex-col gap-2 p-3 " + className}>
+      <div className="flex flex-wrap gap-3 text-xs items-center">
+        <select
+          aria-label="Stretch"
+          value={stretch}
+          onChange={(e) => choose(e.target.value)}
+        >
+          {["linear", "log", "asinh"].map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+        <label>
+          Gain{" "}
+          <input
+            type="range"
+            className="w-16"
+            min=".1"
+            max="4"
+            step=".1"
+            value={contrast}
+            onChange={(e) => adjust(+e.target.value)}
+          />
+        </label>
+        <label>
+          Bias{" "}
+          <input
+            type="range"
+            className="w-16"
+            min="-.5"
+            max=".5"
+            step=".01"
+            value={offset}
+            onChange={(e) => shift(+e.target.value)}
+          />
+        </label>
+        <button onClick={() => scale(zoom === 4 ? 1 : zoom * 2)}>
+          {zoom}×
         </button>
-        <button onClick={() => setScale(s => Math.max(s - 0.2, 0.5))} className="p-1.5 hover:bg-space-700 rounded text-space-300 hover:text-white transition-colors">
-          <ZoomOut className="w-4 h-4" />
-        </button>
-        <button onClick={resetView} className="p-1.5 hover:bg-space-700 rounded text-space-300 hover:text-white transition-colors">
-          <Maximize className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="absolute top-4 right-4 z-10 flex flex-col gap-3 bg-space-900/80 p-3 rounded-lg backdrop-blur border border-space-700/50 w-48">
-        <div className="flex items-center gap-2 text-xs text-space-300 mb-1">
-          <SlidersHorizontal className="w-3.5 h-3.5" /> Z-Scale Controls
-        </div>
-        <div>
-          <div className="flex justify-between text-[10px] text-space-400 mb-1"><span>Contrast</span><span>{contrast}%</span></div>
-          <input type="range" min="50" max="200" value={contrast} onChange={e => setContrast(Number(e.target.value))} className="w-full h-1 bg-space-700 rounded-lg appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-neon-500" />
-        </div>
-        <div>
-          <div className="flex justify-between text-[10px] text-space-400 mb-1"><span>Brightness</span><span>{brightness}%</span></div>
-          <input type="range" min="50" max="200" value={brightness} onChange={e => setBrightness(Number(e.target.value))} className="w-full h-1 bg-space-700 rounded-lg appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:h-2.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-neon-500" />
-        </div>
-      </div>
-
-      {/* The interactive canvas (simulated with CSS transforms for performance) */}
-      <div 
-        className="cursor-move"
-        onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        style={{
-          transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`,
-          transformOrigin: 'center center',
-          transition: isDragging ? 'none' : 'transform 0.1s ease-out'
-        }}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img 
-          src={imageUrl} 
-          alt={alt} 
-          draggable={false}
-          style={{ 
-            filter: `contrast(${contrast}%) brightness(${brightness}%)`,
-            imageRendering: 'pixelated'
+        <button
+          disabled={plane?.url !== imageUrl || error === imageUrl}
+          onClick={() => {
+            const a = document.createElement("a");
+            a.href = canvas.current!.toDataURL();
+            a.download = "observation.png";
+            a.click();
           }}
-          className="max-w-none max-h-none object-contain pointer-events-none"
+        >
+          Save PNG
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto bg-black">
+        {error === imageUrl && (
+          <a href={imageUrl}>WebGL preview unavailable · Open server preview</a>
+        )}
+        <canvas
+          aria-label={alt}
+          ref={canvas}
+          style={{
+            display:
+              plane?.url === imageUrl && error !== imageUrl ? "block" : "none",
+            width: zoom * 100 + "%",
+            height: zoom * 100 + "%",
+            objectFit: "contain",
+          }}
+          onPointerMove={(e) => {
+            if (!plane) return;
+            const r = e.currentTarget.getBoundingClientRect(),
+              s = Math.min(r.width / plane.width, r.height / plane.height);
+            const u = Math.floor(
+                (e.clientX - r.left - r.width / 2) / s + plane.width / 2,
+              ),
+              v = Math.floor(
+                (e.clientY - r.top - r.height / 2) / s + plane.height / 2,
+              );
+            inspect(
+              u >= 0 && u < plane.width && v >= 0 && v < plane.height
+                ? "(" +
+                    u +
+                    ", " +
+                    v +
+                    ") · " +
+                    plane.pixels[v * plane.width + u].toPrecision(6)
+                : "",
+            );
+          }}
         />
       </div>
-      
-      {/* Grid overlay for astronomical context */}
-      <div className="absolute inset-0 grid-bg pointer-events-none opacity-20" />
+      <output className="font-mono text-xs h-5">
+        {plane?.url === imageUrl ? pixel : ""}
+      </output>
     </div>
   );
 }

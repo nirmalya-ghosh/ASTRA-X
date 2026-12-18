@@ -12,6 +12,8 @@ from fastapi import BackgroundTasks
 logger = logging.getLogger("astrax.task_scheduler")
 
 
+_running: set[asyncio.Task[Any]] = set()
+
 def schedule_coroutine(
     background_tasks: BackgroundTasks,
     func: Callable[..., Awaitable[Any]],
@@ -40,4 +42,6 @@ def schedule_coroutine(
         except Exception:
             logger.exception("Background coroutine task failed")
 
+    _running.add(task)
+    task.add_done_callback(_running.discard)
     task.add_done_callback(log_failure)

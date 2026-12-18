@@ -70,8 +70,8 @@ def _detect_dao(data: np.ndarray, fwhm: float, threshold: float) -> list[dict]:
     sources = []
     for row in table:
         sources.append({
-            "x": float(row["xcentroid"]),
-            "y": float(row["ycentroid"]),
+            "x": float(row["x_centroid" if "x_centroid" in row.colnames else "xcentroid"]),
+            "y": float(row["y_centroid" if "y_centroid" in row.colnames else "ycentroid"]),
             "flux": float(row["flux"]),
             "mag": float(row["mag"]) if row["mag"] is not None else None,
             "sharpness": float(row["sharpness"]),
@@ -96,8 +96,8 @@ def _detect_iraf(data: np.ndarray, fwhm: float, threshold: float) -> list[dict]:
     sources = []
     for row in table:
         sources.append({
-            "x": float(row["xcentroid"]),
-            "y": float(row["ycentroid"]),
+            "x": float(row["x_centroid" if "x_centroid" in row.colnames else "xcentroid"]),
+            "y": float(row["y_centroid" if "y_centroid" in row.colnames else "ycentroid"]),
             "flux": float(row["flux"]),
             "mag": float(row["mag"]) if row["mag"] is not None else None,
             "sharpness": float(row["sharpness"]),
@@ -131,11 +131,11 @@ def _detect_adaptive(
 
         for row in table:
             # Use rounded position as key to deduplicate
-            key = (round(float(row["xcentroid"]), 1), round(float(row["ycentroid"]), 1))
+            key = (round(float(row["x_centroid" if "x_centroid" in row.colnames else "xcentroid"]), 1), round(float(row["y_centroid" if "y_centroid" in row.colnames else "ycentroid"]), 1))
             if key not in all_sources:
                 all_sources[key] = {
-                    "x": float(row["xcentroid"]),
-                    "y": float(row["ycentroid"]),
+                    "x": float(row["x_centroid" if "x_centroid" in row.colnames else "xcentroid"]),
+                    "y": float(row["y_centroid" if "y_centroid" in row.colnames else "ycentroid"]),
                     "flux": float(row["flux"]),
                     "mag": float(row["mag"]) if row["mag"] is not None else None,
                     "sharpness": float(row["sharpness"]),

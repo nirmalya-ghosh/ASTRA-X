@@ -1,0 +1,5 @@
+﻿Solar System Scope (INOVE) 2K texture maps
+https://www.solarsystemscope.com/textures/
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Files renamed for the application. Rendering applies lighting, bump, cloud and ring effects. Moon texture reused as illustrative terrain on small bodies.

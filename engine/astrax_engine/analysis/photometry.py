@@ -36,15 +36,15 @@ def measure_aperture_photometry(
 
         results = []
         for i, mask in enumerate(annulus_masks):
-            annulus_data = mask.multiply(data)
+            annulus_data = mask.get_values(data)
             if annulus_data is None:
                 bg_median = 0.0
             else:
-                annulus_data_1d = annulus_data[mask.data > 0]
+                annulus_data_1d = annulus_data
                 _, bg_median, _ = sigma_clipped_stats(annulus_data_1d, sigma=3.0)
 
             raw_flux = phot_table['aperture_sum'][i]
-            bg_flux = bg_median * apertures.area
+            bg_flux = bg_median * apertures.area_overlap(data)[i]
             net_flux = raw_flux - bg_flux
 
             # Instrumental magnitude (from astrokit formula)
@@ -212,3 +212,7 @@ def compute_pixel_scale(wcs_header: dict) -> Optional[float]:
     except Exception as e:
         logger.warning("Pixel scale computation failed: %s", e)
         return None
+
+def extract_photometry(image,x,y,aperture_radius=3.0):
+    row=measure_aperture_photometry(image,[(x,y)],aperture_radius,aperture_radius+2,aperture_radius+5)[0]
+    return row["net_flux"],row["snr"],row["bg_median"]

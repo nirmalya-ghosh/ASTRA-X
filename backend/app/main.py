@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import ORJSONResponse
 
 from app.config import settings
 from app.db.models import init_db
@@ -30,7 +29,7 @@ async def lifespan(app: FastAPI):
     settings.setup_dirs()
     await init_db()
     logger.info(f"📂 Data directory: {settings.data_dir.resolve()}")
-    logger.info(f"💾 Database: {settings.database_url}")
+    logger.info(f"💾 Database: {settings.database_url.split(':')[0]}")
     logger.info(f"🎯 GPU enabled: {settings.gpu_enabled}")
     logger.info("✅ AstraX AI ready")
 
@@ -52,13 +51,14 @@ def create_app() -> FastAPI:
             "celestial candidates, and generate observation reports."
         ),
         lifespan=lifespan,
-        default_response_class=ORJSONResponse,
         docs_url="/api/docs",
         redoc_url="/api/redoc",
         openapi_url="/api/openapi.json",
     )
 
     # ── CORS ──
+    from app.services.access import install_access
+    install_access(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -95,7 +95,7 @@ def create_app() -> FastAPI:
             "app_name": settings.app_name,
         }
 
-    from app.api.v1 import ws
+
     
     # ── Register routers ──
     api_prefix = "/api/v1"
@@ -111,8 +111,7 @@ def create_app() -> FastAPI:
     app.include_router(lightcurve.router, prefix=f"{api_prefix}/lightcurve", tags=["Lightcurve"])
     app.include_router(astrometry_api.router, prefix=f"{api_prefix}/astrometry", tags=["Astrometry"])
     
-    # WebSocket
-    app.include_router(ws.router, tags=["WebSockets"])
+
 
     return app
 

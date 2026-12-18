@@ -13,20 +13,20 @@ def mock_wcs():
     w = WCS(naxis=2)
     w.wcs.crpix = [50.5, 50.5]
     w.wcs.cdelt = np.array([-0.066667, 0.066667])
-    w.wcs.crval = [0, -90]
-    w.wcs.ctype = ["RA---AIR", "DEC--AIR"]
+    w.wcs.crval = [120, -30]
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
     return w
 
 def test_pixel_to_world(mock_wcs):
-    ra, dec = pixel_to_world(mock_wcs, 50.5, 50.5)
-    # The reference pixel should map to reference value
-    np.testing.assert_almost_equal(ra, 0.0)
-    np.testing.assert_almost_equal(dec, -90.0)
+    ra, dec = pixel_to_world(mock_wcs, 49.5, 49.5)
+    # Astropy uses zero-based pixels while FITS CRPIX is one-based.
+    np.testing.assert_almost_equal(ra, 120.0)
+    np.testing.assert_almost_equal(dec, -30.0)
 
 def test_world_to_pixel(mock_wcs):
-    x, y = world_to_pixel(mock_wcs, 0.0, -90.0)
-    np.testing.assert_almost_equal(x, 50.5)
-    np.testing.assert_almost_equal(y, 50.5)
+    x, y = world_to_pixel(mock_wcs, 120.0, -30.0)
+    np.testing.assert_almost_equal(x, 49.5)
+    np.testing.assert_almost_equal(y, 49.5)
 
 
 def test_solve_blind_skips_without_api_key(monkeypatch, tmp_path):

@@ -24,3 +24,4 @@ python -m ml.train --reviewed outputs/reviews.npz --transfer outputs/v1/encoder.
 ```
 
 Evaluate held-out reports and review source provenance before considering model promotion. Training does not replace the bundled model.
+The original PyTorch state dictionaries and sample Grad-CAM array are bundled in backend/models/synthetic-v1 alongside the ONNX file. Use encoder.pt there for a warm start without rebuilding the initial checkpoint.
